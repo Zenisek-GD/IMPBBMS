@@ -16,6 +16,15 @@ export const auditExportUrl = `${apiClient.defaults.baseURL}/audit/export`
 
 export const fetchDss = (params = {}) => apiClient.get('/dss', { params }).then((res) => res.data)
 
+export const generateDssAiBrief = ({ fiscalYear, forceRefresh = false } = {}, { signal } = {}) =>
+  apiClient.post('/dss/ai/brief', { fiscalYear, forceRefresh }, { timeout: 60000, signal }).then((res) => res.data)
+
+export const askDssPolicyAdvisor = ({ question, fiscalYear, history = [] } = {}, { signal } = {}) =>
+  apiClient.post('/dss/ai/ask', { question, fiscalYear, history }, { timeout: 60000, signal }).then((res) => res.data)
+
+export const fetchDssAiHistory = (params = {}) =>
+  apiClient.get('/dss/ai/history', { params }).then((res) => res.data)
+
 // The server, rather than browser-side role heuristics, decides what may move
 // next in a workflow.  The dashboard only renders these safe display fields.
 export const fetchMyWork = (params = {}) => apiClient.get('/my-work', { params }).then((res) => res.data)
@@ -128,6 +137,8 @@ export const ACTION_LABELS = {
   'delivery.inspected': 'Delivery inspected',
   'invoice.certified': 'Invoice certified',
   'payment.released': 'Payment released',
+  'dss.ai.brief.generated': 'AI decision support brief generated',
+  'dss.ai.policy.queried': 'RA 12009 policy advisor queried',
 
   'access.denied': 'Access denied',
 }

@@ -29,6 +29,10 @@
     "migrate:user-text-size": "node migrateUserTextSize.js",
     "migrate:audit-visibility": "node migrateAuditVisibility.js",
     "migrate:planning-goal-sector": "node migratePlanningGoalSector.js",
+    "migrate:ai-dss": "node migrateAiDecisionSupport.js",
+    "seed:policy-rag": "node scripts/seedPolicyRag.mjs",
+    "benchmark:ai-dss": "node scripts/benchmarkAiDss.mjs",
+    "test:ai-dss": "node --test tests/aiDecisionSupport.test.mjs",
     "test:security:unit": "node --test services/authPolicy.test.mjs services/totp.test.mjs",
     "test:security:integration": "node --test tests/authSecurity.integration.test.mjs",
     "cf:build": "npm run build --prefix ../municipal-frontend",
@@ -40,6 +44,7 @@
   },
   "dependencies": {
     "@cloudflare/puppeteer": "^1.4.0",
+    "@google/genai": "^3.6.1",
     "bcryptjs": "^3.0.3",
     "cors": "^2.8.6",
     "dotenv": "^17.4.2",

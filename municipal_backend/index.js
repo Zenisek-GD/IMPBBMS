@@ -34,6 +34,7 @@ import { DatabaseSessionStore, startAuthExpirationSweep } from "./services/sessi
 import { startDatabaseRateLimitSweep } from "./services/databaseRateLimiter.js";
 import { startProcurementDeadlineSweep } from "./services/procurementDeadlineSweep.js";
 import { startBackupScheduler } from "./services/backupScheduler.js";
+import { startAiAdvisoryCleanupSweep } from "./services/geminiDssService.js";
 import { sequelize } from "./models/db.js";
 import cors from "cors";
 import { validateProductionConfig } from "./config/security.js";
@@ -149,6 +150,7 @@ if (process.env.CLOUDFLARE_WORKER !== "true") startAuthExpirationSweep();
 if (process.env.NODE_ENV === "production" && process.env.CLOUDFLARE_WORKER !== "true") startDatabaseRateLimitSweep();
 if (process.env.CLOUDFLARE_WORKER !== "true") startProcurementDeadlineSweep();
 if (process.env.CLOUDFLARE_WORKER !== "true") startBackupScheduler(sequelize.config);
+if (process.env.CLOUDFLARE_WORKER !== "true") startAiAdvisoryCleanupSweep();
 
 export default app;
 

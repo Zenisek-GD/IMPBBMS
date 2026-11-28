@@ -450,6 +450,13 @@ try {
   }
   console.log(`✅ ${DEFAULT_TEMPLATES.length} document templates registered`);
 
+  // Statutory RAG policy corpus (RA 12009 IRR & LGC Sec. 316-344).
+  // Seeds verified text chunks offline; run `npm run seed:policy-rag` after
+  // setting GEMINI_API_KEY to populate semantic vector embeddings.
+  const { upsertStatutoryCorpus } = await import("./services/policyRag.js");
+  const corpusSummary = await upsertStatutoryCorpus({ generateEmbeddings: false });
+  console.log(`✅ ${corpusSummary.total} RA 12009 / LGC statutory policy chunks registered`);
+
   // ── Integrity baseline ────────────────────────────────────────────────────
   // Must come last, after every row above exists. The monitor treats a row with
   // no fingerprint as an unauthorised insert, so seeding without this would make

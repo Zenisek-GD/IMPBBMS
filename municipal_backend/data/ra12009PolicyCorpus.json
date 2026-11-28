@@ -1,0 +1,470 @@
+[
+  {
+    "chunkKey": "ra12009-overview-repeal",
+    "law": "RA 12009 (NGPA)",
+    "sectionRef": "RA 12009 Effectivity & Repeal",
+    "title": "New Government Procurement Act Repeal of RA 9184",
+    "topicTags": ["ra 12009", "ngpa", "ra 9184", "repeal", "effectivity", "governing principles"],
+    "content": "Republic Act No. 12009 (New Government Procurement Act, signed 20 July 2024 and effective 13 August 2024) repealed RA 9184 (Government Procurement Reform Act) and Commonwealth Act No. 138. Procurement under ProcureNance follows RA 12009 and its Implementing Rules and Regulations (1st Edition, as of 30 March 2026), grounded on transparency, competitiveness, efficiency, proportionality, accountability, public monitoring, procurement professionalization, sustainability, and value for money.",
+    "sourceReference": "RA 12009; IRR 1st Ed. (2026)"
+  },
+  {
+    "chunkKey": "ra12009-sec-7-6-epa",
+    "law": "RA 12009 IRR",
+    "sectionRef": "IRR Sec. 7.6",
+    "title": "Early Procurement Activities (EPA) — Permissible Scope & Award Prohibition",
+    "topicTags": ["epa", "early procurement", "award", "noa", "ordinance", "indicative app"],
+    "content": "Under IRR Sec. 7.6, Early Procurement Activities (EPA) may be conducted against the Updated Indicative Annual Procurement Plan (revised to the Local Expenditure Program submitted to the Sanggunian) prior to enactment of the Appropriation Ordinance. All procurement activities up to bid evaluation and post-qualification are lawful, but NO Notice of Award (NOA) may be issued and no contract may be awarded until the Appropriation Ordinance is officially enacted and funds are lawfully appropriated.",
+    "sourceReference": "RA 12009 IRR Sec. 7.6"
+  },
+  {
+    "chunkKey": "ra12009-sec-7-7-1-2-indicative",
+    "law": "RA 12009 IRR",
+    "sectionRef": "IRR Sec. 7.7.1–7.7.2",
+    "title": "Indicative PPMP and Indicative APP Alongside Budget Preparation",
+    "topicTags": ["ppmp", "app", "indicative", "budget proposal", "bac recommendation", "mode"],
+    "content": "Under IRR Sec. 7.7.1 and 7.7.2, end-user offices prepare Indicative Project Procurement Management Plans (PPMPs) alongside budget preparation to support their budget proposals before appropriation enactment. The BAC Secretariat consolidates approved indicative PPMPs into the Indicative Annual Procurement Plan (APP), and the BAC recommends the appropriate mode of procurement to the Head of the Procuring Entity (HoPE).",
+    "sourceReference": "RA 12009 IRR Sec. 7.7.1–7.7.2"
+  },
+  {
+    "chunkKey": "ra12009-sec-7-7-3-4-updated-indicative",
+    "law": "RA 12009 IRR",
+    "sectionRef": "IRR Sec. 7.7.3–7.7.4",
+    "title": "Revised PPMP and Updated Indicative APP",
+    "topicTags": ["revised ppmp", "updated indicative app", "local expenditure program", "epa"],
+    "content": "Under IRR Sec. 7.7.3 and 7.7.4, upon submission of the Local Expenditure Program to the Sanggunian, end-user units revise their indicative PPMPs to match the proposed budgetary allocation. The BAC Secretariat consolidates these into the Updated Indicative APP and posts it; this Updated Indicative APP serves as the legal basis for Early Procurement Activities.",
+    "sourceReference": "RA 12009 IRR Sec. 7.7.3–7.7.4"
+  },
+  {
+    "chunkKey": "ra12009-sec-7-7-5-final-app",
+    "law": "RA 12009 IRR",
+    "sectionRef": "IRR Sec. 7.7.5",
+    "title": "Finalized PPMP, Final APP, and GPPB Submission",
+    "topicTags": ["final app", "final ppmp", "appropriation ordinance", "gppb", "january"],
+    "content": "Under IRR Sec. 7.7.5, once the Appropriation Ordinance is enacted and finalized, municipal offices finalize their PPMPs strictly within their authorized appropriations. The BAC Secretariat consolidates them into the Final APP for BAC recommendation, HoPE approval, public posting, and submission to the GPPB by the end of January. No ordinary procurement may proceed without an approved Final APP line.",
+    "sourceReference": "RA 12009 IRR Sec. 7.7.5"
+  },
+  {
+    "chunkKey": "ra12009-sec-22-splitting",
+    "law": "RA 12009 IRR",
+    "sectionRef": "IRR Sec. 22",
+    "title": "Prohibition on Splitting of Government Contracts",
+    "topicTags": ["splitting", "svp", "bid splitting", "procurement splitting", "coa", "threshold evasion"],
+    "content": "Under IRR Sec. 22, splitting of government contracts is strictly prohibited. Splitting occurs when a procuring entity divides or breaks up a procurement project, purchase request, or contract into smaller quantities or amounts—or divides implementation into artificial phases—to evade or circumvent competitive bidding requirements, statutory ceilings such as Small Value Procurement limits, or required approvals. Multiple clustered SVP requests by the same office within a short window exceeding the municipal SVP ceiling warrant immediate BAC and Internal Audit review.",
+    "sourceReference": "RA 12009 IRR Sec. 22"
+  },
+  {
+    "chunkKey": "ra12009-sec-26-competitive-default",
+    "law": "RA 12009 IRR",
+    "sectionRef": "IRR Sec. 26",
+    "title": "Competitive Bidding as the Default Mode of Procurement",
+    "topicTags": ["competitive bidding", "default mode", "alternative modes", "bac"],
+    "content": "Competitive Bidding is the default mode of public procurement under RA 12009 and carries no upper monetary ceiling. Alternative modes of procurement may be resorted to only when specifically justified under statutory conditions, recommended by the BAC (Chairperson or Vice-Chairperson quorum), and approved by the HoPE.",
+    "sourceReference": "RA 12009 IRR Sec. 26"
+  },
+  {
+    "chunkKey": "ra12009-sec-27-33-other-modes",
+    "law": "RA 12009 IRR",
+    "sectionRef": "IRR Sec. 27–33 (Modes of Procurement)",
+    "title": "Competitive Dialogue, Limited Source Bidding, Direct Contracting, Repeat Order & Shopping",
+    "topicTags": ["competitive dialogue", "unsolicited offer", "limited source bidding", "direct contracting", "repeat order", "shopping", "alternative modes"],
+    "content": "Beyond standard Competitive Bidding, RA 12009 authorizes specialized modes when statutory criteria are met: (1) Limited Source Bidding (pre-selected suppliers for highly specialized goods/consulting, 3-day posting), (2) Competitive Dialogue (complex projects where technical solutions are refined through dialogue before final bids, 7-day posting), (3) Unsolicited Offer with Bid Matching (7-day posting), (4) Direct Contracting (proprietary/exclusive dealer goods with no suitable substitute), (5) Repeat Order (up to 25% of original quantity within 6 months of NTP under identical or lower unit prices), and (6) Shopping (unforeseen contingency or ordinary office supplies unavailable at PS-DBM within statutory ceilings).",
+    "sourceReference": "RA 12009 IRR Sec. 27–33"
+  },
+  {
+    "chunkKey": "ra12009-sec-32-1-direct-acquisition",
+    "law": "RA 12009 IRR",
+    "sectionRef": "IRR Sec. 32.1",
+    "title": "Direct Acquisition Monetary Ceiling (₱200,000)",
+    "topicTags": ["direct acquisition", "ceiling", "200000", "alternative mode", "threshold"],
+    "content": "Under IRR Sec. 32.1, Direct Acquisition is limited to procurement projects with an Approved Budget for the Contract (ABC) not exceeding ₱200,000 (subject to active GPPB-adjusted limits configured in system settings). Direct Acquisition does not require PhilGEPS competitive advertisement.",
+    "sourceReference": "RA 12009 IRR Sec. 32.1"
+  },
+  {
+    "chunkKey": "ra12009-sec-34-1-2-svp-lgu-ceilings",
+    "law": "RA 12009 IRR",
+    "sectionRef": "IRR Sec. 34.2",
+    "title": "Small Value Procurement (SVP) Ceilings for LGUs by Income Classification",
+    "topicTags": ["svp", "small value procurement", "ceiling", "municipality", "lgu", "400000", "200000", "income class"],
+    "content": "Under IRR Sec. 34.2, Small Value Procurement ceilings for Local Government Units are lower than the ₱2,000,000 National Government Agency ceiling in Sec. 34.1 and depend on LGU type and income class: for Municipalities, the SVP ceiling is ₱400,000 for 1st, 2nd, and 3rd class municipalities (including Roxas, Oriental Mindoro) and ₱200,000 for 4th and 5th class municipalities. For Provinces: ₱2,000,000 (1st–3rd), ₱1,600,000 (4th), ₱1,200,000 (5th). For Cities: ₱2,000,000 (1st–2nd), ₱1,600,000 (3rd), ₱1,200,000 (4th), ₱800,000 (5th). For Barangays: ₱100,000.",
+    "sourceReference": "RA 12009 IRR Sec. 34.2"
+  },
+  {
+    "chunkKey": "ra12009-sec-34-3-b-svp-posting",
+    "law": "RA 12009 IRR",
+    "sectionRef": "IRR Sec. 34.3(b)",
+    "title": "Small Value Procurement Posting Exemption & 3-Day Rule",
+    "topicTags": ["svp", "posting", "200000", "3 days", "philgeps", "exemption"],
+    "content": "Under IRR Sec. 34.3(b) and Sec. 50.3.2(c), a Small Value Procurement (SVP) project with an ABC of ₱200,000 or below need not be posted on PhilGEPS. An SVP project with an ABC above ₱200,000 up to the LGU ceiling must be posted on PhilGEPS and municipal premises for at least three (3) calendar days.",
+    "sourceReference": "RA 12009 IRR Sec. 34.3(b), 50.3.2(c)"
+  },
+  {
+    "chunkKey": "ra12009-gppb-threshold-adjustments",
+    "law": "RA 12009 IRR",
+    "sectionRef": "IRR Sec. 34 (GPPB Threshold Adjustments)",
+    "title": "GPPB Authority to Adjust Monetary Thresholds and Live LGU Configuration",
+    "topicTags": ["gppb", "threshold adjustment", "ceiling", "income class", "system settings", "applicable limits"],
+    "content": "The Government Procurement Policy Board (GPPB) is authorized under RA 12009 to periodically review and adjust procurement monetary thresholds (such as SVP ceilings, Direct Acquisition ceilings, posting exemptions, and mandatory pre-bid floors). ProcureNance resolves active statutory thresholds dynamically from the LGU's configured type, income class, and effective GPPB limit overrides in System Settings so determinations reflect current applicable rules without code changes.",
+    "sourceReference": "RA 12009 IRR; ProcureNance procurementThresholds.js"
+  },
+  {
+    "chunkKey": "ra12009-sec-35-negotiated-modes",
+    "law": "RA 12009 IRR",
+    "sectionRef": "IRR Sec. 35 (Negotiated Procurement)",
+    "title": "Negotiated Procurement Modalities — Two Failed Biddings, Emergency Cases & Others",
+    "topicTags": ["negotiated procurement", "two failed biddings", "sec 35.1", "emergency", "calamity", "adjacent", "agency to agency", "community participation"],
+    "content": "Under IRR Sec. 35, Negotiated Procurement is permitted only under strictly enumerated circumstances upon BAC recommendation and HoPE approval, including: (1) Two Failed Biddings (Sec. 35.1 — only after two formally documented failures of Competitive Bidding, Limited Source Bidding, or Competitive Dialogue, supported by BAC resolutions, quorum concurrence, and mandatory review of specs/ABC), (2) Emergency Cases (imminent danger to life or property, state of calamity, or immediate restoration of vital public services), (3) Take-Over of Contracts, (4) Adjacent or Contiguous Infrastructure/Consulting, (5) Agency-to-Agency, (6) Scientific/Scholarly/Artistic Work or Exclusive Technology, and (7) Community Participation.",
+    "sourceReference": "RA 12009 IRR Sec. 35; ProcureNance attemptPolicy.js"
+  },
+  {
+    "chunkKey": "ra12009-sec-36-video-recording-transparency",
+    "law": "RA 12009 IRR",
+    "sectionRef": "IRR Sec. 36 (Transparency & Recording)",
+    "title": "Public Transparency, Livestreaming/Recording of Bidding Conferences & Open Data",
+    "topicTags": ["transparency", "livestreaming", "recording", "video", "pre-bid conference", "bid opening", "public portal"],
+    "content": "Under RA 12009 transparency mandates, procuring entities must promote open contracting by recording and preserving key public bidding proceedings (such as pre-bid conferences and bid openings), maintaining attendance records, and publishing approved procurement plans, invitations to bid, awards, and contracts on PhilGEPS and the LGU Transparency Portal—while withholding drafts, internal deliberations, evaluator identities, and sealed bid prices.",
+    "sourceReference": "RA 12009 Transparency Principles; ProcureNance Portal Policy"
+  },
+  {
+    "chunkKey": "ra12009-bac-quorum-chair",
+    "law": "RA 12009 IRR",
+    "sectionRef": "IRR Sec. 41 (BAC Quorum & Composition)",
+    "title": "BAC Quorum Requirement and Role of Vice-Chairperson and Secretariat",
+    "topicTags": ["bac", "quorum", "chairperson", "vice-chairperson", "secretariat", "committee"],
+    "content": "A majority of the total Bids and Awards Committee (BAC) composition constitutes a quorum for the transaction of business, provided that either the Chairperson or the Vice-Chairperson is present in all meetings and deliberations. Recommending the mode of procurement and award is a committee responsibility held by the BAC, whereas the BAC Secretariat acts strictly as its administrative support unit and does not vote on committee resolutions.",
+    "sourceReference": "RA 12009 IRR; ProcureNance BAC Policy"
+  },
+  {
+    "chunkKey": "ra12009-sec-42-bac-twg-conflict",
+    "law": "RA 12009 IRR",
+    "sectionRef": "IRR Sec. 42 & Disclosure of Relations",
+    "title": "BAC & TWG Roles, Conflict-of-Interest Declarations, and Prohibition on Relatives",
+    "topicTags": ["twg", "technical working group", "conflict of interest", "disclosure of relations", "third civil degree", "consanguinity", "affinity", "evaluator"],
+    "content": "The BAC may create a Technical Working Group (TWG) from a pool of technical, financial, and legal experts to assist in eligibility screening, bid evaluation, and post-qualification. Under RA 12009 conflict-of-interest rules, any bidder related by consanguinity or affinity up to the third civil degree to the HoPE, BAC members, TWG, BAC Secretariat, end-user unit head, or project consultants is automatically disqualified. In ProcureNance, every evaluator and TWG member must execute an explicit no-conflict-of-interest declaration before scoring.",
+    "sourceReference": "RA 12009 IRR; ProcureNance Evaluation Policy"
+  },
+  {
+    "chunkKey": "ra12009-sec-43-1-observers-composition",
+    "law": "RA 12009 IRR",
+    "sectionRef": "IRR Sec. 43.1",
+    "title": "Mandatory Invitation of Observers Across Procurement Stages",
+    "topicTags": ["observers", "coa", "cso", "private group", "transparency", "eligibility", "prebid", "post-qualification"],
+    "content": "Under IRR Sec. 43.1, during eligibility checking, short-listing, pre-bid conference, preliminary examination of bids, bid evaluation, and post-qualification, the BAC shall invite—in addition to a representative of the Commission on Audit (COA)—at least two (2) non-voting observers: at least one from a duly recognized private group in a sector or discipline relevant to the procurement (e.g., CIAP-recognized constructors' association for infrastructure, PCCI chamber for goods, PRC/SC professional body for consulting) and at least one from a registered civil society organization (CSO) or people's organization (PO).",
+    "sourceReference": "RA 12009 IRR Sec. 43.1"
+  },
+  {
+    "chunkKey": "ra12009-sec-43-2-4-observers-notice",
+    "law": "RA 12009 IRR",
+    "sectionRef": "IRR Sec. 43.2 & Sec. 43.4(b)",
+    "title": "Observer 5-Day Written Notice and 7-Day Report Period",
+    "topicTags": ["observers", "5 days", "7 days", "absence", "concurrence", "notice"],
+    "content": "Under IRR Sec. 43.2, observers must be invited in writing at least five (5) calendar days before the scheduled procurement stage. Their absence does not nullify the proceedings provided they were duly invited and proof of invitation is recorded. Under Sec. 43.4(b), observers have seven (7) calendar days to submit an observation report; failure to submit within that window is construed as concurrence with the proceedings.",
+    "sourceReference": "RA 12009 IRR Sec. 43.2, 43.4(b)"
+  },
+  {
+    "chunkKey": "ra12009-sec-50-3-posting-periods",
+    "law": "RA 12009 IRR",
+    "sectionRef": "IRR Sec. 50.3",
+    "title": "PhilGEPS Posting Mandate and Minimum Advertisement Periods",
+    "topicTags": ["philgeps", "posting", "7 days", "3 days", "advertisement", "invitation to bid", "timeline"],
+    "content": "Under IRR Sec. 50.3, posting on PhilGEPS makes a procurement opportunity legally public; internal supplier notifications cannot replace PhilGEPS posting, and the Secretariat must record the official PhilGEPS reference number and posting date for COA audit. Under Sec. 50.3.1, Competitive Bidding, Competitive Dialogue, and Unsolicited Offer with Bid Matching must be posted continuously for at least seven (7) calendar days. Under Sec. 50.3.2, Limited Source Bidding and SVP above ₱200,000 require at least three (3) calendar days of posting.",
+    "sourceReference": "RA 12009 IRR Sec. 50.3.1–50.3.2"
+  },
+  {
+    "chunkKey": "ra12009-sec-51-1-prebid",
+    "law": "RA 12009 IRR",
+    "sectionRef": "IRR Sec. 51.1",
+    "title": "Mandatory Pre-Bid Conference at ₱3,000,000 ABC Floor",
+    "topicTags": ["pre-bid", "prebid", "conference", "3000000", "3 million", "12 days", "mandatory"],
+    "content": "Under IRR Sec. 51.1, a Pre-Bid Conference is mandatory for competitive procurement projects with an Approved Budget for the Contract (ABC) of ₱3,000,000 or more. It must be held at least twelve (12) calendar days before the deadline for submission and receipt of bids so prospective bidders can clarify technical specifications, eligibility requirements, and bidding terms, and must have a recorded date, time, and venue or online meeting link.",
+    "sourceReference": "RA 12009 IRR Sec. 51.1"
+  },
+  {
+    "chunkKey": "ra12009-sec-51-2-supplemental-bulletin",
+    "law": "RA 12009 IRR",
+    "sectionRef": "IRR Sec. 51.2 (Supplemental / Bid Bulletins)",
+    "title": "Clarification Requests and Issuance of Supplemental / Bid Bulletins",
+    "topicTags": ["supplemental bulletin", "bid bulletin", "clarification", "amendment", "schedule change", "7 days", "10 days"],
+    "content": "Prospective bidders may request written clarifications on bidding documents at least ten (10) calendar days before the bid submission deadline. Any modification to specifications, bidding terms, or procurement schedules must be issued via a Supplemental/Bid Bulletin posted on PhilGEPS and the municipal portal at least seven (7) calendar days before the submission deadline. Once submissions close, the deadline and pre-bid schedule can no longer be amended.",
+    "sourceReference": "RA 12009 IRR Sec. 51.2; ProcureNance procurementSchedulePolicy.js"
+  },
+  {
+    "chunkKey": "ra12009-sec-54-1-two-envelope",
+    "law": "RA 12009 IRR",
+    "sectionRef": "IRR Sec. 54.1",
+    "title": "Two-Envelope Sealed Bidding System",
+    "topicTags": ["two-envelope", "sealed bid", "technical envelope", "financial envelope", "submission", "confidentiality"],
+    "content": "Under IRR Sec. 54.1, bidders submit their technical component (first envelope) and financial component (second envelope) simultaneously prior to the closing deadline. Financial bid prices must remain strictly sealed and unreadable until technical eligibility and compliance are formally rated 'passed'. Any automated or AI tool is strictly prohibited from inspecting, ranking, or transmitting sealed financial bids before official opening.",
+    "sourceReference": "RA 12009 IRR Sec. 54.1"
+  },
+  {
+    "chunkKey": "ra12009-sec-54-2-eligibility",
+    "law": "RA 12009 IRR",
+    "sectionRef": "IRR Sec. 54.2",
+    "title": "Category-Specific Bidder Eligibility Requirements",
+    "topicTags": ["eligibility", "goods", "infrastructure", "consulting", "philgeps platinum", "documents", "nfcc"],
+    "content": "Under IRR Sec. 54.2, documentary eligibility requirements depend on the procurement category (Goods, Infrastructure Projects, or Consulting Services), including valid PhilGEPS Certificate of Registration (Platinum Membership), Mayor's/Business Permit, Tax Clearance, audited financial statements, Net Financial Contracting Capacity (NFCC) or credit line, statement of ongoing/completed contracts, and PCAB license for infrastructure projects. Eligibility is verified during bidder accreditation, re-checked at bid submission, and validated during post-qualification.",
+    "sourceReference": "RA 12009 IRR Sec. 54.2"
+  },
+  {
+    "chunkKey": "ra12009-sec-55-modification-withdrawal",
+    "law": "RA 12009 IRR",
+    "sectionRef": "IRR Sec. 55.1–55.2",
+    "title": "Pre-Deadline Bid Modification and Formal Withdrawal",
+    "topicTags": ["modification", "withdrawal", "deadline", "late bid", "submitted bid"],
+    "content": "Under IRR Sec. 55.1 and 55.2, a bidder may modify or withdraw its bid only BEFORE the deadline for submission and receipt of bids through a separate formal written modification or withdrawal letter routed per BAC procedures. After the submission deadline passes, no bid may be submitted, edited, or withdrawn; late submissions must be automatically rejected and logged.",
+    "sourceReference": "RA 12009 IRR Sec. 55.1–55.2"
+  },
+  {
+    "chunkKey": "ra12009-sec-57-bid-validity",
+    "law": "RA 12009 IRR",
+    "sectionRef": "IRR Sec. 57 (Bid Validity Period)",
+    "title": "Bid and Bid Security Validity Period (Up to 120 Calendar Days)",
+    "topicTags": ["bid validity", "120 days", "extension", "bid security validity", "expiration"],
+    "content": "Bids and their accompanying bid securities remain valid for a reasonable period specified in the Bidding Documents, not exceeding one hundred twenty (120) calendar days from the date of bid opening. Should exceptional circumstances prevent award within the validity period, the BAC may request bidders in writing to extend bid validity and bid security before expiration; a bidder who declines extension is released without forfeiture of bid security.",
+    "sourceReference": "RA 12009 IRR Sec. 57"
+  },
+  {
+    "chunkKey": "ra12009-sec-58-blind-evaluation",
+    "law": "RA 12009 IRR",
+    "sectionRef": "IRR Sec. 58",
+    "title": "Non-Discretionary Technical Pass/Fail & Blind Evaluation Before Financial Opening",
+    "topicTags": ["blind evaluation", "technical evaluation", "financial opening", "pass/fail", "bidder a", "rubric", "abc ceiling"],
+    "content": "Under IRR Sec. 58, bids undergo preliminary examination and technical evaluation using non-discretionary pass/fail criteria (or approved quality-cost weights for consulting services) before financial proposals are opened. Financial envelopes are opened ONLY for technically compliant bidders, and any bid price exceeding the Approved Budget for the Contract (ABC) is automatically disqualified. In ProcureNance, evaluators score anonymized labels (Bidder A, Bidder B) with conflict-of-interest declarations until the BAC Chairperson closes technical evaluation.",
+    "sourceReference": "RA 12009 IRR Sec. 58"
+  },
+  {
+    "chunkKey": "ra12009-abc-ceiling",
+    "law": "RA 12009 IRR",
+    "sectionRef": "IRR Sec. 59 (ABC Upper Limit)",
+    "title": "Approved Budget for the Contract (ABC) as Upper Ceiling",
+    "topicTags": ["abc", "approved budget", "ceiling", "bid price", "disqualification", "clustering"],
+    "content": "The Approved Budget for the Contract (ABC) serves as the absolute upper limit or ceiling for acceptable bid prices. Any bid exceeding the ABC is disqualified outright. Post-opening bid prices that cluster unusually close to the ABC (for example, multiple competing bids at or above 99% of ABC with narrow spreads) do not prove collusion on their own, but are recognized competition-health red flags warranting BAC and Internal Audit scrutiny of technical specifications and market pricing.",
+    "sourceReference": "RA 12009 IRR; Procurement Competition Forensics"
+  },
+  {
+    "chunkKey": "ra12009-post-qualification",
+    "law": "RA 12009 IRR",
+    "sectionRef": "IRR Sec. 63 (Post-Qualification)",
+    "title": "Post-Qualification Verification of LCRB / HRRB",
+    "topicTags": ["post-qualification", "lcrb", "hrrb", "verification", "authenticity", "responsive"],
+    "content": "Post-qualification is the mandatory stage where the BAC and Technical Working Group (TWG) verify, validate, and ascertain all statements made and documents submitted by the bidder with the Lowest Calculated Bid (for Goods and Infrastructure) or Highest Rated Bid (for Consulting Services), including legal, technical, and financial authenticity, before declaring the bidder responsive and recommending award.",
+    "sourceReference": "RA 12009 IRR Sec. 63"
+  },
+  {
+    "chunkKey": "ra12009-sec-64-failure-of-bidding",
+    "law": "RA 12009 IRR",
+    "sectionRef": "IRR Sec. 64",
+    "title": "Declaration of Failure of Bidding and Two-Failed-Biddings Rule",
+    "topicTags": ["failure of bidding", "failed bidding", "rebidding", "two failed", "negotiated procurement", "mandatory review"],
+    "content": "Under IRR Sec. 64, the BAC declares a failure of bidding when no bids are received, all prospective bidders are declared ineligible, all bids fail to comply with bid requirements, or the winning bidder refuses without justifiable cause to accept the award. A failed bidding triggers a mandatory review of terms, specifications, and ABC before rebidding. Only after two (2) formally recorded failures of bidding may the procuring entity resort to Negotiated Procurement (Two Failed Biddings).",
+    "sourceReference": "RA 12009 IRR Sec. 64"
+  },
+  {
+    "chunkKey": "ra12009-sec-65-award-basis",
+    "law": "RA 12009 IRR",
+    "sectionRef": "IRR Sec. 65",
+    "title": "Basis of Contract Award — LCRB vs. HRRB",
+    "topicTags": ["award", "noa", "lcrb", "hrrb", "goods", "infrastructure", "consulting", "hope"],
+    "content": "Under IRR Sec. 65, Goods and Infrastructure Projects are awarded to the Lowest Calculated Responsive Bid (LCRB), while Consulting Services are awarded to the Highest Rated Responsive Bid (HRRB) based on the pre-approved quality-financial weighting rubric. The BAC submits its written resolution recommending award to the Head of the Procuring Entity (HoPE), who makes the formal decision to approve or disapprove. AI tools may never select or recommend a winning bidder.",
+    "sourceReference": "RA 12009 IRR Sec. 65"
+  },
+  {
+    "chunkKey": "ra12009-scrb-srrb-single-bidder",
+    "law": "RA 12009 IRR",
+    "sectionRef": "IRR Sec. 65 (Single Calculated/Rated Responsive Bid)",
+    "title": "Lawful Award to a Single Calculated/Rated Responsive Bid (SCRB / SRRB)",
+    "topicTags": ["single bidder", "scrb", "srrb", "lone bidder", "one bidder", "responsive", "award"],
+    "content": "A Single Calculated and Responsive Bid (SCRB, for Goods and Infrastructure) or Single Rated and Responsive Bid (SRRB, for Consulting Services) may be lawfully considered for contract award when: (1) only one prospective bidder submits a bid, or (2) more than one bid is received but only one passes eligibility/technical evaluation—provided that PhilGEPS posting and notice rules were complied with, the bid does not exceed the ABC, and the lone bidder passes full post-qualification verification under IRR Sec. 63. Recurring single-bidder tenders should still be reviewed by BAC for overly narrow specifications.",
+    "sourceReference": "RA 12009 IRR Sec. 63, Sec. 65"
+  },
+  {
+    "chunkKey": "ra12009-sec-66-hope-disapproval",
+    "law": "RA 12009 IRR",
+    "sectionRef": "IRR Sec. 66",
+    "title": "HoPE Disapproval Grounds and Reservation Clause",
+    "topicTags": ["disapproval", "hope", "mayor", "written grounds", "reservation clause", "reject bids"],
+    "content": "Under IRR Sec. 66, the Head of the Procuring Entity (HoPE / Municipal Mayor) may disapprove a BAC award recommendation or reject bids only on valid, reasonable, and justifiable grounds—such as prima facie evidence of collusion, BAC failure to follow prescribed bidding procedures, or valid economic/project necessity—which must be expressed in writing and furnished to the BAC.",
+    "sourceReference": "RA 12009 IRR Sec. 66"
+  },
+  {
+    "chunkKey": "ra12009-sec-67-contract-signing-ntp",
+    "law": "RA 12009 IRR",
+    "sectionRef": "IRR Sec. 67 (Contract Signing & Notice to Proceed)",
+    "title": "Contract Signing Deadline, Performance Security Precondition & Notice to Proceed (NTP)",
+    "topicTags": ["contract signing", "ntp", "notice to proceed", "10 days", "performance security", "effectivity", "day zero"],
+    "content": "Within ten (10) calendar days from receipt of the Notice of Award (NOA), the winning bidder must post the required Performance Security and sign the formal Contract Agreement or Purchase Order (authorized by Sangguniang Bayan resolution under LGC Sec. 22(c)). Following contract approval, the procuring entity issues the Notice to Proceed (NTP); contract time runs strictly from NTP issuance/receipt, which establishes day zero for measuring delivery deadlines and liquidated damages.",
+    "sourceReference": "RA 12009 IRR Sec. 67; ProcureNance contractModel.js"
+  },
+  {
+    "chunkKey": "ra12009-bid-performance-warranty-security",
+    "law": "RA 12009 IRR",
+    "sectionRef": "IRR Bid, Performance & Warranty Securities",
+    "title": "Required Rates for Bid, Performance, and Warranty Securities",
+    "topicTags": ["bid security", "performance security", "warranty security", "surety bond", "securing declaration", "2%", "5%", "10%", "30%"],
+    "content": "Under the RA 12009 IRR security schedules implemented in ProcureNance: (1) Bid Security is 2% of ABC for cash, cashier's/manager's check, or bank draft/guarantee, 5% of ABC for surety bond, or a Bid Securing Declaration (0% cash deposit); (2) Performance Security (mandatory before contract signing) is 5% of contract price for Goods/Consulting or 10% for Infrastructure (cash/check/bank draft), 30% for surety bond, or a Performance Securing Declaration where permitted; (3) Warranty Security retained after final acceptance is 1% of the contract price.",
+    "sourceReference": "RA 12009 IRR; ProcureNance securityModel.js"
+  },
+  {
+    "chunkKey": "ra12009-sec-69-blacklisting",
+    "law": "RA 12009 IRR",
+    "sectionRef": "IRR Sec. 69",
+    "title": "Supplier Blacklisting and Sanctions",
+    "topicTags": ["blacklisting", "sanctions", "disqualified vendor", "suspension", "gppb"],
+    "content": "Under IRR Sec. 69, suppliers or contractors who commit procurement offenses (such as submission of falsified documents, collusion, refusal to sign the contract after award, or material contract default) may be suspended and blacklisted following due process. Blacklisted vendors are barred from participating in all government procurements during the sanction period, and both imposition and lifting of blacklisting must be formally audited.",
+    "sourceReference": "RA 12009 IRR Sec. 69"
+  },
+  {
+    "chunkKey": "ra12009-sec-71-variation-termination",
+    "law": "RA 12009 IRR",
+    "sectionRef": "IRR Sec. 71",
+    "title": "Contract Variation Orders, 10% Cumulative Ceiling, and Termination",
+    "topicTags": ["variation order", "amendment", "termination", "contract", "10%", "change order", "extra work"],
+    "content": "Under IRR Sec. 71, contract amendments, Change/Extra Work Orders (infrastructure), Amendments to Order (goods), and contract termination require formal documented justification and HoPE approval. Cumulative variation orders may not exceed ten percent (10%) of the original contract price, and the contractor must update its Performance Security before a variation order takes effect. Terminated or completed contracts must be financially settled and closed out before unused balances can be reclassified or transferred.",
+    "sourceReference": "RA 12009 IRR Sec. 71; ProcureNance contractModel.js"
+  },
+  {
+    "chunkKey": "ra12009-liquidated-damages",
+    "law": "RA 12009 IRR",
+    "sectionRef": "IRR Sec. 71 (Liquidated Damages)",
+    "title": "Liquidated Damages Rate (0.1%/Day) and 10% Rescission Threshold",
+    "topicTags": ["liquidated damages", "delay", "late delivery", "penalty", "10%", "rescission", "0.1%", "unperformed"],
+    "content": "When a supplier or contractor fails to deliver goods or complete infrastructure works within the contract period measured from the Notice to Proceed (plus any formally approved time extension), liquidated damages accrue at one-tenth of one percent (0.1% or 0.001) of the cost of the unperformed portion for every calendar day of delay, deducted automatically from disbursement vouchers. Once cumulative liquidated damages reach ten percent (10%) of the total contract price, the LGU acquires the right to rescind/terminate the contract for default—a formal decision reserved for the HoPE.",
+    "sourceReference": "RA 12009 IRR; ProcureNance deductions.js"
+  },
+  {
+    "chunkKey": "ra12009-retention-tax-deductions",
+    "law": "RA 12009 & Tax Rules",
+    "sectionRef": "Voucher Deductions (Retention, EWT & VAT)",
+    "title": "Infrastructure Retention Money (10%) and Government Tax Withholding Rates",
+    "topicTags": ["retention money", "10%", "withholding tax", "ewt", "vat", "5%", "1%", "2%", "disbursement voucher", "deductions"],
+    "content": "Government disbursement vouchers compute net supplier payment as Gross Invoice minus statutory deductions: (1) Expanded Withholding Tax (EWT) on the VAT-exclusive base at 1% for goods or 2% for services; (2) Final VAT Withholding of 5% on the VAT-exclusive base (gross ÷ 1.12) for VAT-registered suppliers; (3) Infrastructure Retention Money of 10% withheld on progress billings (held as a liability until final acceptance and lapse of warranty period—never treated as LGU savings); and (4) any applicable Liquidated Damages. Goods contracts use Warranty Security instead of 10% progress retention.",
+    "sourceReference": "RA 12009 IRR; BIR Withholding Rules; ProcureNance deductions.js"
+  },
+  {
+    "chunkKey": "ra12009-sec-83-85-protests",
+    "law": "RA 12009 IRR",
+    "sectionRef": "IRR Sec. 83–85",
+    "title": "Requests for Reconsideration, Protests, Filing Deadlines, and Fees",
+    "topicTags": ["protest", "reconsideration", "3 days", "7 days", "fee", "finality", "award blocked"],
+    "content": "Under RA 12009 Rule XVI (IRR Sec. 83–85), a bidder may challenge a BAC decision in two sequential stages: (1) Request for Reconsideration filed with the BAC within three (3) calendar days of notice, resolved by the BAC within seven (7) calendar days; (2) if denied, a verified Protest filed with the HoPE within seven (7) calendar days accompanied by a non-refundable protest fee (0.75% of ABC up to ₱50M), resolved by the HoPE within seven (7) calendar days. Under Sec. 84, no contract award may be made while a protest is pending. Under Sec. 84.3, the LGU Chief Executive's protest decision is final and executory for projects up to ₱1,250,000 (Goods), ₱12,500,000 (Infrastructure), and ₱2,500,000 (Consulting). Under Sec. 85, court action requires exhaustion of this protest process.",
+    "sourceReference": "RA 12009 IRR Sec. 83.1–85"
+  },
+  {
+    "chunkKey": "lgc-sec-22-c-contract-authority",
+    "law": "RA 7160 (LGC)",
+    "sectionRef": "LGC Sec. 22(c)",
+    "title": "Sanggunian Authorization for Municipal Mayor to Sign Contracts",
+    "topicTags": ["sanggunian", "resolution", "mayor", "contract signing", "authorization", "lgc 22"],
+    "content": "Under Section 22(c) of Republic Act No. 7160 (Local Government Code of 1991), unless otherwise provided in the Code, no contract may be entered into by the Local Chief Executive (Municipal Mayor) in behalf of the local government unit without prior authorization by the Sangguniang Bayan. ProcureNance captures the authorizing Sanggunian resolution reference on generated Contract Agreements.",
+    "sourceReference": "RA 7160 (LGC) Sec. 22(c)"
+  },
+  {
+    "chunkKey": "lgc-sec-305-aip-ldip-linkage",
+    "law": "RA 7160 (LGC)",
+    "sectionRef": "LGC Sec. 305",
+    "title": "Fundamental Principles of Local Fiscal Administration & Planning-Budget Linkage",
+    "topicTags": ["lgc 305", "aip", "cdp", "ldip", "planning", "appropriation", "fiscal principles", "local development plan"],
+    "content": "Under LGC Sec. 305, no money shall be paid out of the local treasury except in pursuance of an appropriations ordinance or law, and local budgets must operationalize approved local development plans (CDP/LDIP and Annual Investment Program, AIP). In ProcureNance, every Final APP entry links both to an enacted Appropriation Ordinance (confirming legal spending authority) and an approved AIP entry (confirming the project matches approved development priorities).",
+    "sourceReference": "RA 7160 (LGC) Sec. 305"
+  },
+  {
+    "chunkKey": "lgc-sec-316-local-finance-committee",
+    "law": "RA 7160 (LGC)",
+    "sectionRef": "LGC Sec. 316",
+    "title": "Composition and Role of the Local Finance Committee",
+    "topicTags": ["local finance committee", "lfc", "planning", "budget officer", "treasurer", "budget forum", "budget hearing"],
+    "content": "Under LGC Sec. 316, the Local Finance Committee is composed of the Municipal Planning and Development Coordinator (MPDC), the Municipal Budget Officer, and the Municipal Treasurer. Together they review income projections, conduct the Budget Forum and Budget Hearing, and recommend the executive budget to the Municipal Mayor prior to enactment by the Sangguniang Bayan.",
+    "sourceReference": "RA 7160 (LGC) Sec. 316"
+  },
+  {
+    "chunkKey": "lgc-sec-321-supplemental-budget",
+    "law": "RA 7160 (LGC)",
+    "sectionRef": "LGC Sec. 321",
+    "title": "Supplemental Budgets — Strict Conditions and Fund Certification",
+    "topicTags": ["supplemental budget", "lgc 321", "ordinance", "actual funds", "new revenue", "calamity", "treasurer"],
+    "content": "Under LGC Sec. 321, changes in the annual budget may be made through a Supplemental Budget enacted by Sanggunian ordinance ONLY when supported by: (1) funds actually available as certified by the Local Treasurer (e.g., realized income exceeding estimates or verified savings), (2) new revenue sources enacted by ordinance, or (3) times of public calamity by way of budgetary realignment to set aside appropriations for the purchase of supplies/materials or payment of services urgently needed.",
+    "sourceReference": "RA 7160 (LGC) Sec. 321"
+  },
+  {
+    "chunkKey": "lgc-sec-322-reversion",
+    "law": "RA 7160 (LGC)",
+    "sectionRef": "LGC Sec. 322",
+    "title": "Reversion of Unexpended Balances vs. Continuing Capital Outlay Appropriations",
+    "topicTags": ["reversion", "unexpended", "unobligated", "year-end", "mooe", "personal services", "capital outlay", "continuing"],
+    "content": "Under LGC Sec. 322, unexpended and unobligated balances of appropriations for Personal Services (PS) and Maintenance and Other Operating Expenses (MOOE) revert to the unappropriated surplus of the General Fund at the end of the fiscal year and cannot be spent without re-appropriation. In contrast, appropriations for Capital Outlay (CO) remain valid as continuing appropriations until fully spent, completed, or formally reverted by ordinance. Uncommitted MOOE/PS projects and unprogrammed enacted MOOE appropriations whose remaining RA 12009 procurement cycle exceeds the remaining days in the fiscal year carry high year-end reversion risk.",
+    "sourceReference": "RA 7160 (LGC) Sec. 322"
+  },
+  {
+    "chunkKey": "lgc-sec-323-reenacted-budget",
+    "law": "RA 7160 (LGC)",
+    "sectionRef": "LGC Sec. 323",
+    "title": "Reenacted Annual Budget Limitations (90-Day Lapse & Eligible Items)",
+    "topicTags": ["reenacted budget", "reenactment", "90 days", "recurring income", "capital outlay", "salaries"],
+    "content": "Under LGC Sec. 323, if the Sanggunian fails to enact the annual budget within ninety (90) days from the beginning of the fiscal year, the preceding year's annual and supplemental appropriations are deemed reenacted only for existing salaries and wages of incumbent positions, statutory and contractual obligations, and essential operating expenses—subject to the Treasurer's review of recurring income. New projects and new Capital Outlay appropriations do NOT carry over under a reenacted budget.",
+    "sourceReference": "RA 7160 (LGC) Sec. 323"
+  },
+  {
+    "chunkKey": "lgc-sec-336-augmentation-savings",
+    "law": "RA 7160 (LGC)",
+    "sectionRef": "LGC Sec. 336",
+    "title": "Use of Appropriated Funds, Recognized Savings, and Augmentation Transfers",
+    "topicTags": ["savings", "augmentation", "transfer", "closeout", "realignment", "ordinance", "same expense class"],
+    "content": "Under LGC Sec. 336, funds shall be available exclusively for the specific purpose for which they were appropriated. Reuse or transfer of savings to augment another item requires an enabling ordinance authority, formal financial closeout confirming completed contracts and settled liabilities, and transfers strictly within the same expense class. Withheld taxes and outstanding retention remain liabilities and cannot be treated as transferable savings.",
+    "sourceReference": "RA 7160 (LGC) Sec. 336"
+  },
+  {
+    "chunkKey": "lgc-sec-344-three-officer-certification",
+    "law": "RA 7160 (LGC)",
+    "sectionRef": "LGC Sec. 344",
+    "title": "Three-Officer Certification of Appropriation, Obligation, and Fund Availability",
+    "topicTags": ["lgc 344", "fund certification", "ors", "budget officer", "accountant", "treasurer", "segregation of duties"],
+    "content": "Under LGC Sec. 344, no money shall be disbursed unless: (1) the Local Budget Officer certifies to the existence of an appropriation legally made for the purpose, (2) the Local Accountant has obligated said appropriation (raising the Obligation Request and Status, ORS), and (3) the Local Treasurer certifies to the availability of cash funds. Separating Budget certification from Accounting obligation prevents placing the compliance check and the bookkeeping encumbrance in the same hands.",
+    "sourceReference": "RA 7160 (LGC) Sec. 344"
+  },
+  {
+    "chunkKey": "ra12009-pr-routing-sequence",
+    "law": "LGU Procurement Workflow",
+    "sectionRef": "LGU PR Approval & Certification Sequence",
+    "title": "Purchase Request Routing Sequence vs. Disbursement Certification",
+    "topicTags": ["purchase request", "pr routing", "workflow", "treasurer", "mayor", "budget officer", "accountant", "bac mode", "ors"],
+    "content": "In Philippine municipal practice implemented in ProcureNance, a Purchase Request (PR) must link to an approved APP entry and collect sequential officer accountabilities: (1) End-User submission & Department Head endorsement, (2) Treasurer cash availability certification, (3) Municipal Mayor (HoPE) approval, (4) Budget Officer appropriation & fund-source certification, (5) Municipal Accountant obligation & ORS issuance (encumbering funds only after Mayor approval so refused requests never tie up budget), and (6) BAC determination of the procurement mode.",
+    "sourceReference": "LGC Sec. 344; ProcureNance prWorkflow.js"
+  },
+  {
+    "chunkKey": "ra10173-data-privacy-procurement",
+    "law": "RA 10173 (Data Privacy Act)",
+    "sectionRef": "RA 10173 Sec. 11–20",
+    "title": "Data Privacy Protection for Bidder PII and AI Advisory Sanitization",
+    "topicTags": ["data privacy", "ra 10173", "pii", "confidentiality", "ai", "sanitization", "public portal"],
+    "content": "Under Republic Act No. 10173 (Data Privacy Act of 2012), municipal procurement systems must enforce proportionality, purpose limitation, and technical safeguards over personal and proprietary bidder records. Public transparency views disclose only approved milestones and aggregate financials, while external AI advisory services receive strictly anonymized aggregate statistics and public statutory text—never vendor names, personal contact information, TINs, IP addresses, or sealed bid documents.",
+    "sourceReference": "RA 10173 (Data Privacy Act of 2012)"
+  },
+  {
+    "chunkKey": "coa-2022-004-capitalization",
+    "law": "COA Circular",
+    "sectionRef": "COA Circular No. 2022-004",
+    "title": "₱50,000 Capitalization Threshold (PPE vs. Semi-Expendable Property)",
+    "topicTags": ["coa", "50000", "capitalization", "ppe", "semi-expendable", "capital outlay", "expense"],
+    "content": "Under COA Circular No. 2022-004, tangible items with a useful life exceeding one year and a unit cost of ₱50,000 or more are capitalized as Property, Plant, and Equipment (Capital Outlay). Tangible items lasting more than one year but costing below ₱50,000 are classified as semi-expendable property—still accounted for on issuance and inventory, but expensed rather than capitalized as PPE.",
+    "sourceReference": "COA Circular No. 2022-004"
+  },
+  {
+    "chunkKey": "procurenance-competition-single-bidder",
+    "law": "RA 12009 Governance",
+    "sectionRef": "RA 12009 Competition & Integrity Review",
+    "title": "Interpreting Single-Bidder Tenders, IP Clustering, and Award Concentration",
+    "topicTags": ["single bidder", "favoritism", "collusion", "award concentration", "shared ip", "duplicate document", "advisory"],
+    "content": "Recurring single-bidder procurements, repeated awards to one supplier, identical bid documents, shared bidder IP addresses, or post-opening bids tightly clustered near the ABC are recognized procurement integrity risk indicators. However, under fair administrative review principles, no single indicator proves misconduct on its own (for example, a shared internet café can explain a shared IP). All flags are strictly advisory signals prompting BAC and Internal Auditor review of technical specifications, market outreach, and supporting records.",
+    "sourceReference": "RA 12009 Competition Principles; ProcureNance Integrity Guide"
+  },
+  {
+    "chunkKey": "procurenance-audit-chain-integrity",
+    "law": "Procurement Audit Governance",
+    "sectionRef": "Audit Trail & Record Fingerprinting",
+    "title": "Append-Only SHA-256 Hash Chain and Advisory AI Accountability",
+    "topicTags": ["audit trail", "sha-256", "hash chain", "tamper-evident", "coa", "internal auditor", "ai log"],
+    "content": "Every consequential procurement, budgeting, security, and AI advisory event in ProcureNance is recorded in an append-only, SHA-256 hash-chained audit trail linked by sequence number and predecessor hash, paired with per-row record fingerprinting over ten material tables. While hash verification proves recorded entries were not altered after logging, oversight officers (COA and Internal Auditor) remain responsible for verifying the substantive legality and supporting evidence of each municipal decision.",
+    "sourceReference": "ProcureNance System Manual §4"
+  }
+]

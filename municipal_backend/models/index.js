@@ -145,3 +145,10 @@ export {
   decisionIsFinalAndExecutory,
   LGU_FINALITY_CEILINGS,
 } from "./protestModel.js";
+
+// ── AI Decision Support (RAG policy knowledge & advisory cache) ──────────────
+export {
+  PolicyKnowledgeChunk,
+  AiAdvisoryLog,
+  AI_ADVISORY_KINDS,
+} from "./aiDssModel.js";

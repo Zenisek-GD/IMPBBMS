@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import FiscalYearFilter from '../../components/ui/FiscalYearFilter'
 import { useActionQueue } from '../../context/useActionQueue'
+import { useAuth } from '../../context/useAuth'
 import { BarChart3, TrendingUp, Users, Gavel, AlertTriangle, Info } from 'lucide-react'
 import * as insightsApi from '../../api/insights'
 import { FLAG_TONES, FLAG_LABELS } from '../../api/insights'
@@ -14,13 +15,23 @@ import Pagination from '../../components/ui/Pagination'
 import TableToolbar from '../../components/ui/TableToolbar'
 import SortableTh from '../../components/ui/SortableTh'
 import { useTableControls } from '../../components/ui/useTableControls'
+import RiskSignalsCard from './RiskSignalsCard'
+import AiAdvisoryPanel from './AiAdvisoryPanel'
 
 const peso = (value) => `₱${Number(value).toLocaleString('en-PH', { maximumFractionDigits: 0 })}`
 
 export default function DssDashboard() {
   const [data, setData] = useState(null)
   const [error, setError] = useState('')
+  const advisorRef = useRef(null)
   const { fiscalYear, setFiscalYear } = useActionQueue()
+  const { user } = useAuth()
+  const isAdmin =
+    user?.role?.key === 'systemAdministrator' || user?.Role?.key === 'systemAdministrator'
+
+  const handleAskAboutRisk = useCallback((promptText) => {
+    advisorRef.current?.ask(promptText)
+  }, [])
 
   useEffect(() => {
     let cancelled = false
@@ -48,6 +59,7 @@ export default function DssDashboard() {
       },
     ],
     accessors: {
+      appropriated: (row) => Number(row.appropriated ?? 0),
       allocated: (row) => Number(row.allocated ?? 0),
       committed: (row) => Number(row.committed ?? 0),
       utilisationRatio: (row) => Number(row.utilisationRatio ?? 0),
@@ -69,7 +81,7 @@ export default function DssDashboard() {
     <DashboardPage>
       <PageHeader
         title="Decision Support"
-        subtitle={`Fiscal year ${data.fiscalYear} — spending patterns, department flags, and competition health.`}
+        subtitle={`Fiscal year ${data.fiscalYear} — spending patterns, department flags, risk signals, and RA 12009 AI advisory.`}
       />
 
       <FiscalYearFilter value={fiscalYear} onChange={setFiscalYear} />
@@ -156,7 +168,7 @@ export default function DssDashboard() {
         {flagTable.rows.length === 0 ? (
           <p className="px-4 py-8 text-center text-[13px] text-text-faint">
             {flagTable.totalBeforeFilters === 0
-              ? 'No approved APP entries this fiscal year.'
+              ? 'No enacted appropriations recorded for this fiscal year.'
               : 'No departments match your search or filters.'}
           </p>
         ) : (
@@ -165,6 +177,7 @@ export default function DssDashboard() {
               <thead className="bg-sidebar">
                 <tr>
                   <SortableTh {...flagTable.sortProps('code')}>Department</SortableTh>
+                  <SortableTh {...flagTable.sortProps('appropriated')}>Appropriated</SortableTh>
                   <SortableTh {...flagTable.sortProps('allocated')}>Allocated</SortableTh>
                   <SortableTh {...flagTable.sortProps('committed')}>Committed</SortableTh>
                   <SortableTh {...flagTable.sortProps('utilisationRatio')}>Obligation rate</SortableTh>
@@ -178,9 +191,10 @@ export default function DssDashboard() {
                       <span className="font-mono text-xs text-navy">{row.code}</span>
                       <p className="text-xs text-text-secondary">{row.name}</p>
                     </td>
+                    <td className="px-4 py-3 text-[13px] whitespace-nowrap">{peso(row.appropriated)}</td>
                     <td className="px-4 py-3 text-[13px] whitespace-nowrap">{peso(row.allocated)}</td>
                     <td className="px-4 py-3 text-[13px] whitespace-nowrap">{peso(row.committed)}</td>
-                    <td className="px-4 py-3 text-[13px]">{(row.utilisationRatio * 100).toFixed(0)}%</td>
+                    <td className="px-4 py-3 text-[13px]">{(row.utilisationRatio * 100).toFixed(1)}%</td>
                     <td className="px-4 py-3">
                       <Badge tone={FLAG_TONES[row.flag]}>{FLAG_LABELS[row.flag]}</Badge>
                     </td>
@@ -247,6 +261,17 @@ export default function DssDashboard() {
           )}
         </Card>
       </div>
+
+      <RiskSignalsCard riskSignals={data.riskSignals} onAskAboutRisk={handleAskAboutRisk} />
+
+      <AiAdvisoryPanel
+        ref={advisorRef}
+        key={String(data.fiscalYear)}
+        fiscalYear={data.fiscalYear}
+        aiStatus={data.aiStatus}
+        riskSignals={data.riskSignals}
+        isAdmin={isAdmin}
+      />
     </DashboardPage>
   )
 }

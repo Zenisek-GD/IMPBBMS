@@ -502,5 +502,7 @@ export const AUDIT_ACTIONS = {
   DELIVERY_INSPECTED: "delivery.inspected",
   INVOICE_CERTIFIED: "invoice.certified",
   PAYMENT_RELEASED: "payment.released",
+  DSS_AI_BRIEF_GENERATED: "dss.ai.brief.generated",
+  DSS_AI_POLICY_QUERIED: "dss.ai.policy.queried",
   PERMISSION_DENIED: "access.denied",
 };
