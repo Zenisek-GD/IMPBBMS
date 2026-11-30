@@ -23,7 +23,7 @@ const ContextItem = ({ label, children }) => (
 // This deliberately belongs only on a published record page. The browser sends
 // the public project id; the API reloads that project and stores the resulting
 // context so staff can trust the link in the inbox.
-export default function ReportIssueButton({ project }) {
+export default function ReportIssueButton({ project, tone = 'default' }) {
   const [open, setOpen] = useState(false)
   const [form, setForm] = useState(() => emptyForm(project))
   const [sending, setSending] = useState(false)
@@ -78,9 +78,14 @@ export default function ReportIssueButton({ project }) {
         onClick={openReport}
         title={`Report an issue with ${project.projectTitle}`}
         aria-label={`Report an issue with ${project.projectTitle}`}
-        className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md border border-danger/40 bg-danger/10 text-danger transition-colors hover:border-danger hover:bg-danger/15 focus:ring-2 focus:ring-danger/30 focus:outline-none md:h-9 md:w-9"
+        className={
+          tone === 'hero'
+            ? 'inline-flex h-10 shrink-0 items-center gap-2 rounded-full border border-white/25 bg-white/12 px-4 text-[12.5px] font-medium text-white backdrop-blur-md transition-colors hover:border-rose-300/60 hover:bg-rose-500/25 focus:ring-2 focus:ring-white/40 focus:outline-none'
+            : 'inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md border border-danger/40 bg-danger/10 text-danger transition-colors hover:border-danger hover:bg-danger/15 focus:ring-2 focus:ring-danger/30 focus:outline-none md:h-9 md:w-9'
+        }
       >
-        <TriangleAlert size={17} aria-hidden="true" />
+        <TriangleAlert size={15} aria-hidden="true" className={tone === 'hero' ? 'text-amber-200' : ''} />
+        {tone === 'hero' && <span>Report an issue</span>}
       </button>
 
       {open && (

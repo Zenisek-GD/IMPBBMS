@@ -41,6 +41,9 @@ export default function SecurityConsole() {
   const [overview, setOverview] = useState(null)
   const [alerts, setAlerts] = useState([])
   const [scanning, setScanning] = useState(false)
+  const [rebaselining, setRebaselining] = useState(false)
+  const [baselineOpen, setBaselineOpen] = useState(false)
+  const [baselineReason, setBaselineReason] = useState('')
   const [inspecting, setInspecting] = useState(null)
   const [note, setNote] = useState('')
   const [error, setError] = useState(null)
@@ -92,6 +95,21 @@ export default function SecurityConsole() {
     }
   }
 
+  const submitRebaseline = async () => {
+    setRebaselining(true)
+    setError(null)
+    try {
+      await securityApi.rebaseline(baselineReason.trim())
+      setBaselineOpen(false)
+      setBaselineReason('')
+      await load()
+    } catch (err) {
+      setError(err?.response?.data?.message ?? 'Could not reset the integrity baseline.')
+    } finally {
+      setRebaselining(false)
+    }
+  }
+
   // Ticked once a minute so the staleness warning appears on its own if this
   // screen is left open, rather than only on reload. Ample for a threshold
   // measured in hours.
@@ -135,9 +153,7 @@ export default function SecurityConsole() {
 
   const { pageRows, paginationProps } = usePagination(table.rows)
 
-  const openCritical = alerts.filter(
-    (a) => a.severity === 'critical' && (a.status === 'open' || a.status === 'acknowledged')
-  ).length
+  const openCritical = overview?.bySeverity?.critical ?? 0
 
   return (
     <DashboardPage>
@@ -147,9 +163,14 @@ export default function SecurityConsole() {
         icon={ShieldAlert}
         actions={
           canManage && (
-            <Button icon={RefreshCw} onClick={runScan} disabled={scanning}>
-              {scanning ? 'SCANNING…' : 'RUN SCAN NOW'}
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              <Button variant="secondary" icon={Fingerprint} onClick={() => setBaselineOpen(true)}>
+                RESET BASELINE
+              </Button>
+              <Button icon={RefreshCw} onClick={runScan} disabled={scanning}>
+                {scanning ? 'SCANNING…' : 'RUN SCAN NOW'}
+              </Button>
+            </div>
           )
         }
       />
@@ -392,6 +413,54 @@ export default function SecurityConsole() {
                 </div>
               </div>
             )}
+          </div>
+        </Modal>
+      )}
+      {baselineOpen && (
+        <Modal
+          title="Reset Integrity Baseline"
+          subtitle="Re-fingerprint all current records and resolve open integrity discrepancy alerts"
+          size="md"
+          onClose={() => {
+            setBaselineOpen(false)
+            setBaselineReason('')
+          }}
+        >
+          <div className="flex flex-col gap-3 text-[13px]">
+            <p className="text-text-secondary">
+              Use this only after verifying that all current database records are authorised (for
+              example, after an approved migration or data import). This action is permanently
+              recorded in the audit log and notifies Internal Audit.
+            </p>
+            <div>
+              <label className="text-[11px] tracking-[0.03em] text-text-faint uppercase">
+                Reason for resetting the baseline
+              </label>
+              <textarea
+                value={baselineReason}
+                onChange={(event) => setBaselineReason(event.target.value)}
+                rows={3}
+                placeholder="e.g. Verified live records match approved migration; clearing stale seeding discrepancies."
+                className="mt-1 w-full rounded-lg border border-border-muted bg-surface p-2 text-[13px] text-navy"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  setBaselineOpen(false)
+                  setBaselineReason('')
+                }}
+              >
+                CANCEL
+              </Button>
+              <Button
+                onClick={submitRebaseline}
+                disabled={rebaselining || !baselineReason.trim()}
+              >
+                {rebaselining ? 'RESETTING…' : 'CONFIRM RESET'}
+              </Button>
+            </div>
           </div>
         </Modal>
       )}

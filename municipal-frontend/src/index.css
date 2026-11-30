@@ -363,6 +363,18 @@ h2.ui-card-title {
   --color-text-faint: #46524c;
 }
 
+/* Public portal: scroll still works, the scrollbar track is hidden, and mobile
+   interactions feel crisp and responsive like a native app. */
+html:has(.public-portal) { scrollbar-width: none; }
+html:has(.public-portal)::-webkit-scrollbar { display: none; }
+.public-portal {
+  overflow-x: clip;
+  -webkit-tap-highlight-color: transparent;
+}
+.public-portal :where(a, button, summary, [role='button']) {
+  touch-action: manipulation;
+}
+
 #root {
   min-height: 100svh;
 }

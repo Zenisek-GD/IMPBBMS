@@ -75,7 +75,7 @@ test("survey sandbox guards protect built-in role accounts while permitting cust
   assert.ok(protectedUserMutationMessage(builtIn, { email: "other@roxas-lgu.ph" }, env));
   assert.ok(protectedUserMutationMessage(builtIn, { roleId: 99 }, env));
   assert.ok(protectedUserMutationMessage(builtIn, { departmentId: 2 }, env));
-  assert.equal(protectedUserMutationMessage(builtIn, { name: "Elena S. Villaflor" }, env), null);
+  assert.equal(protectedUserMutationMessage(builtIn, { name: "Aurora Cajilig Siñel" }, env), null);
 
   const customUser = { email: "custom@roxas-lgu.ph", roleId: 10, status: "active", departmentId: 7 };
   assert.equal(protectedUserMutationMessage(customUser, { status: "inactive" }, env), null);
@@ -130,8 +130,8 @@ test("controllers enforce survey sandbox protections when SURVEY_SANDBOX_MODE=tr
 
 test("account directory covers all 17 roles, 5-member BAC, shared password, and avoids live email domains", () => {
   assert.equal(SURVEY_DEFAULT_PASSWORD, "Passw0rd!");
-  assert.equal(ACCOUNTS.length, 19);
-  assert.equal(SURVEY_ACCOUNT_EMAILS.size, 19);
+  assert.equal(ACCOUNTS.length, 24);
+  assert.equal(SURVEY_ACCOUNT_EMAILS.size, 24);
 
   const coveredRoles = new Set(SURVEY_ACCOUNT_DIRECTORY.map((account) => account.roleKey));
   for (const role of ROLES) {

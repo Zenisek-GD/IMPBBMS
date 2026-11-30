@@ -255,13 +255,25 @@ export const rebaseline = async () => {
   for (const [entityRef, spec] of Object.entries(WATCHED)) {
     const model = await spec.load();
     const rows = await model.findAll();
+    const rowIds = rows.map((row) => row.id);
     for (const row of rows) await recordFingerprint(entityRef, row);
+    // Remove orphan fingerprints left behind by resets or migrations so the next
+    // sweep does not raise false "deleted outside the system" alerts.
+    await RecordFingerprint.destroy({
+      where: rowIds.length ? { entityRef, entityId: { [Op.notIn]: rowIds } } : { entityRef },
+    });
     counts[entityRef] = rows.length;
   }
 
   const { Role } = await import("../models/roleModel.js");
   const roles = await Role.findAll();
+  const roleIds = roles.map((role) => role.id);
   for (const role of roles) await recordRoleGrants(role.id);
+  await RecordFingerprint.destroy({
+    where: roleIds.length
+      ? { entityRef: "rolePermissions", entityId: { [Op.notIn]: roleIds } }
+      : { entityRef: "rolePermissions" },
+  });
   counts.rolePermissions = roles.length;
 
   return counts;
@@ -297,6 +309,10 @@ export const sweep = async () => {
           summary: `${entityNoun(entityRef)} record inserted outside the system: ${spec.label(row)}`,
           detail: { fingerprint: current, watchedColumns: spec.columns },
         });
+        // Baseline the newly discovered row after raising the finding, matching
+        // the modified/deleted branches so a resolved alert does not reopen on
+        // every subsequent scan.
+        await recordFingerprint(entityRef, row);
       } else if (known.fingerprint !== current) {
         findings.push({
           type: "recordModifiedOutsideSystem",

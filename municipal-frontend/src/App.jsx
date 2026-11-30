@@ -1,14 +1,15 @@
 import { lazy, Suspense } from 'react'
 import { Routes, Route } from 'react-router-dom'
-import NotFound from './pages/NotFound'
-import AppShell from './layouts/AppShell'
-import Login from './pages/Login'
 import ProtectedRoute from './routes/ProtectedRoute'
 import RoleRoute from './routes/RoleRoute'
 import RoleHome from './routes/RoleHome'
-import MfaEnrollment from './pages/account/MfaEnrollment'
 import PublicTransparency from './pages/public/PublicTransparency'
-import PublicProjectDetail from './pages/public/PublicProjectDetail'
+
+const NotFound = lazy(() => import('./pages/NotFound'))
+const AppShell = lazy(() => import('./layouts/AppShell'))
+const Login = lazy(() => import('./pages/Login'))
+const MfaEnrollment = lazy(() => import('./pages/account/MfaEnrollment'))
+const PublicProjectDetail = lazy(() => import('./pages/public/PublicProjectDetail'))
 import IncompleteInformationConfirmation from './components/ui/IncompleteInformationConfirmation'
 
 const ForgotPassword = lazy(() => import('./pages/ForgotPassword'))

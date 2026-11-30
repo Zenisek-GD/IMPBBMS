@@ -58,14 +58,14 @@ test("survey demo seed builds a clean, repeatable evaluation database with 1 com
 
   // 2. First seed run.
   const firstRun = await seedSurveyDemo({ confirmDatabase: scratch, quiet: true });
-  assert.equal(firstRun.accounts, 19);
+  assert.equal(firstRun.accounts, 24);
   assert.equal(firstRun.bacCommitteeSize, 5);
   assert.equal(firstRun.auditChainIntact, true);
   assert.equal(firstRun.integrityFindings, 0);
 
   // 3. Second seed run must cleanly reset everything without FK errors.
   const secondRun = await seedSurveyDemo({ confirmDatabase: scratch, quiet: true });
-  assert.equal(secondRun.accounts, 19);
+  assert.equal(secondRun.accounts, 24);
   assert.equal(secondRun.auditChainIntact, true);
   assert.equal(secondRun.integrityFindings, 0);
 

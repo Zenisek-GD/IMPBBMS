@@ -13,27 +13,27 @@ const SEVERITY_TONES = {
 const GROUP_META = [
   {
     key: 'reversionRisks',
-    title: 'Year-End Reversion & Unprogrammed Budget Feasibility',
+    title: 'Year-End Reversion & Unprogrammed Budget',
+    shortLabel: 'Year-end reversion',
     icon: CalendarClock,
-    emptyText: 'No unfinished APP lines or unprogrammed enacted appropriations exceed remaining fiscal-year statutory timelines.',
   },
   {
     key: 'splittingRisks',
     title: 'Potential Procurement Splitting',
+    shortLabel: 'Procurement splitting',
     icon: Layers,
-    emptyText: 'No sub-ceiling requisition clusters exceeded the municipal SVP threshold within 30 days.',
   },
   {
     key: 'biddingRisks',
     title: 'Post-Opening Bid & Competition Signals',
+    shortLabel: 'Post-opening bidding',
     icon: Gavel,
-    emptyText: 'No post-opening ABC clustering, single-bidder, or award concentration flags detected.',
   },
   {
     key: 'operationalRisks',
     title: 'Operational & Statutory Bottlenecks',
+    shortLabel: 'Operational bottlenecks',
     icon: AlertCircle,
-    emptyText: 'No pending protests, failed biddings, delayed contracts, stalled requisitions, or EPA award holds detected.',
   },
 ]
 
@@ -75,14 +75,15 @@ export default function RiskSignalsCard({ riskSignals, onAskAboutRisk }) {
     summary = {},
     sampleAdequacy = {},
     daysToYearEnd,
-    fiscalYearProgressPct,
-    fiscalYearStatus,
     svpCeiling,
   } = riskSignals
   const total = Number(summary.total ?? 0)
   const high = Number(summary.high ?? 0)
   const medium = Number(summary.medium ?? 0)
   const low = Number(summary.low ?? 0)
+
+  const activeGroups = GROUP_META.filter(({ key }) => (riskSignals[key]?.length ?? 0) > 0)
+  const clearGroups = GROUP_META.filter(({ key }) => (riskSignals[key]?.length ?? 0) === 0)
 
   const headerAction = (
     <div className="flex flex-wrap items-center gap-2">
@@ -103,7 +104,7 @@ export default function RiskSignalsCard({ riskSignals, onAskAboutRisk }) {
       )}
       {total === 0 && (
         <Badge tone="success" dot>
-          No active flags
+          All clear
         </Badge>
       )}
     </div>
@@ -111,155 +112,120 @@ export default function RiskSignalsCard({ riskSignals, onAskAboutRisk }) {
 
   return (
     <Card
-      title="Procurement & Year-End Reversion Risk Signals"
+      title="Detected Risk Signals"
       icon={ShieldAlert}
       action={headerAction}
     >
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-md border border-border-muted bg-sidebar/60 px-3.5 py-2.5 text-xs text-text-secondary">
-        <span>
-          Computed deterministically from live MySQL records using RA 12009 thresholds and LGC Sec. 322 rules. Sealed financial bids are strictly excluded.
-        </span>
-        <div className="flex flex-wrap items-center gap-3 font-medium text-navy">
-          {daysToYearEnd !== null && daysToYearEnd !== undefined && (
-            <span>
-              {fiscalYearStatus === 'past'
-                ? 'Fiscal year closed'
-                : `${daysToYearEnd} day${daysToYearEnd === 1 ? '' : 's'} left in FY`}
-              {fiscalYearStatus === 'active' && fiscalYearProgressPct !== null && fiscalYearProgressPct !== undefined
-                ? ` (${fiscalYearProgressPct}% elapsed)`
-                : ''}
-            </span>
-          )}
-          {svpCeiling && <span>SVP ceiling: {peso(svpCeiling)}</span>}
-        </div>
-      </div>
+      <p className="text-xs text-text-secondary">
+        Checked deterministically against live municipal records using RA 12009 thresholds and LGC Sec. 322 rules. Sealed bids are never read.
+        {svpCeiling ? ` SVP ceiling: ${peso(svpCeiling)}.` : ''}
+      </p>
 
       {sampleAdequacy?.note && (
-        <div className="mb-4 flex items-start gap-2 rounded-md border border-info/25 bg-info/10 px-3.5 py-2.5 text-xs text-text-secondary">
+        <div className="mt-3 flex items-start gap-2 rounded-md border border-info/25 bg-info/10 px-3 py-2 text-xs text-text-secondary">
           <Info size={14} className="mt-0.5 shrink-0 text-info" />
           <span>{sampleAdequacy.note}</span>
         </div>
       )}
 
       {total === 0 ? (
-        <div className="flex items-start gap-2.5 rounded-lg border border-success/25 bg-success/10 p-4">
+        <div className="mt-4 flex items-start gap-2.5 rounded-md border border-success/25 bg-success/10 p-4">
           <CheckCircle2 size={16} className="mt-0.5 shrink-0 text-success" />
           <p className="text-[13px] text-text-secondary">
-            No deterministic reversion feasibility, contract-splitting, post-opening pricing, or operational compliance flags were raised for this fiscal year view.
-            {daysToYearEnd === null && ' Select a specific fiscal year to run year-end reversion feasibility checks.'}
+            No reversion feasibility, contract-splitting, post-opening bidding, or operational compliance flags for this view.
+            {daysToYearEnd === null && ' Select a specific fiscal year to run year-end reversion checks.'}
           </p>
         </div>
       ) : (
-        <div className="space-y-5">
-          {GROUP_META.map(({ key, title, icon: Icon, emptyText }) => {
+        <div className="mt-4 space-y-6">
+          {activeGroups.map(({ key, title, icon: Icon }) => {
             const items = riskSignals[key] ?? []
-            if (items.length === 0 && total > 0) {
-              return (
-                <div key={key} className="rounded-md border border-border-muted bg-surface px-4 py-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="flex items-center gap-2 text-xs font-semibold text-navy">
-                      <Icon size={14} className="text-text-faint" />
-                      {title}
-                    </span>
-                    <Badge tone="success">Clear</Badge>
-                  </div>
-                  <p className="mt-1 text-xs text-text-faint">{emptyText}</p>
-                </div>
-              )
-            }
-
             return (
-              <div key={key} className="space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <h3 className="flex items-center gap-2 text-xs font-semibold tracking-wide text-navy uppercase">
+              <div key={key}>
+                <div className="flex items-center justify-between gap-2 border-b border-border-muted pb-2">
+                  <h3 className="flex items-center gap-2 text-[13px] font-semibold text-navy">
                     <Icon size={14} className="text-text-faint" />
                     {title}
                   </h3>
-                  <span className="text-xs text-text-faint">
-                    {items.length} indicator{items.length === 1 ? '' : 's'}
+                  <span className="tabular-nums text-xs text-text-faint">
+                    {items.length} flag{items.length === 1 ? '' : 's'}
                   </span>
                 </div>
 
-                <div className="space-y-2.5">
+                <ul className="divide-y divide-border-muted">
                   {items.map((item) => (
-                    <div
-                      key={item.id}
-                      className="rounded-lg border border-border-muted bg-surface p-3.5"
-                    >
-                      <div className="flex flex-wrap items-start justify-between gap-2">
+                    <li key={item.id} className="py-3.5 last:pb-1">
+                      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-2">
                             <Badge tone={SEVERITY_TONES[item.severity] ?? 'neutral'} dot>
                               {item.severity}
                             </Badge>
                             {item.departmentCode && (
-                              <span className="font-mono text-xs font-semibold text-navy">
-                                {item.departmentCode}
-                              </span>
+                              <span className="text-xs font-semibold text-navy">{item.departmentCode}</span>
                             )}
                             {item.referenceNo && (
-                              <span className="font-mono text-xs font-semibold text-navy">
-                                {item.referenceNo}
-                              </span>
+                              <span className="text-xs font-semibold text-navy">{item.referenceNo}</span>
                             )}
                             {item.ordinanceNo && (
-                              <span className="font-mono text-[11px] text-text-faint">
-                                {item.ordinanceNo}
-                              </span>
+                              <span className="text-xs text-text-faint">{item.ordinanceNo}</span>
                             )}
-                            {item.type === 'unprogrammedReversion' && (
-                              <Badge tone="warning">Unprogrammed</Badge>
-                            )}
-                            {item.alreadyObligated === true && (
-                              <Badge tone="info">ORS Obligated</Badge>
-                            )}
-                            {item.revertsAtYearEnd === false &&
-                              ['reversionFeasibility', 'unprogrammedReversion'].includes(item.type) && (
-                                <Badge tone="info">Continuing CO</Badge>
-                              )}
                             {item.revertsAtYearEnd === true &&
                               ['reversionFeasibility', 'unprogrammedReversion'].includes(item.type) && (
                                 <Badge tone="danger">Reverts Dec 31</Badge>
                               )}
+                            {item.revertsAtYearEnd === false &&
+                              ['reversionFeasibility', 'unprogrammedReversion'].includes(item.type) && (
+                                <Badge tone="info">Continuing CO</Badge>
+                              )}
                             {item.type === 'potentialSplitting' && item.similarityConfidence === 'high' && (
                               <Badge tone="danger">Similar items</Badge>
                             )}
-                            {item.type === 'potentialSplitting' && item.similarityConfidence === 'advisory' && (
-                              <Badge tone="neutral">Cross-category advisory</Badge>
-                            )}
                           </div>
-                          <p className="mt-2 text-[13px] leading-relaxed text-navy">{item.summary}</p>
+                          <p className="mt-1.5 max-w-[72ch] text-[13px] leading-relaxed text-navy">
+                            {item.summary}
+                          </p>
+                          <p className="mt-1 text-[11.5px] text-text-faint">{item.ruleRef}</p>
                         </div>
 
-                        <div className="flex shrink-0 flex-col items-end gap-1.5 text-right">
+                        <div className="flex shrink-0 items-center justify-between gap-3 sm:flex-col sm:items-end sm:justify-start sm:text-right">
                           {item.abc > 0 && (
-                            <p className="text-xs font-semibold text-navy">
-                              {item.type === 'unprogrammedReversion' ? 'Balance ' : 'ABC '}
+                            <p className="tabular-nums text-[13px] font-semibold text-navy">
                               {peso(item.abc)}
                             </p>
                           )}
                           {item.combinedAmount > 0 && (
-                            <p className="text-xs font-semibold text-navy">{peso(item.combinedAmount)}</p>
+                            <p className="tabular-nums text-[13px] font-semibold text-navy">
+                              {peso(item.combinedAmount)}
+                            </p>
                           )}
-                          <p className="text-[11px] text-text-faint">{item.ruleRef}</p>
                           {onAskAboutRisk && (
                             <button
                               type="button"
                               onClick={() => onAskAboutRisk(buildRiskQuestion(item))}
-                              className="mt-1 inline-flex items-center gap-1 rounded-md border border-info/30 bg-info/10 px-2 py-0.5 text-[11px] font-medium text-info transition-colors hover:bg-info/15"
+                              className="inline-flex items-center gap-1 rounded-md border border-info/30 bg-info/10 px-2.5 py-1 text-xs font-medium text-info transition-colors hover:bg-info/15"
                             >
-                              <Sparkles size={11} />
+                              <Sparkles size={12} />
                               <span>Ask AI</span>
                             </button>
                           )}
                         </div>
                       </div>
-                    </div>
+                    </li>
                   ))}
-                </div>
+                </ul>
               </div>
             )
           })}
+
+          {clearGroups.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 border-t border-border-muted pt-3 text-xs text-text-faint">
+              <CheckCircle2 size={13} className="shrink-0 text-success" />
+              <span>
+                Clear checks: {clearGroups.map((g) => g.shortLabel).join(' · ')}
+              </span>
+            </div>
+          )}
         </div>
       )}
     </Card>

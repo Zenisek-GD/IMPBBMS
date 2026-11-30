@@ -817,6 +817,7 @@ export const listPublicOfficials = async (_req, res) => {
     .sort(
       (a, b) =>
         (ROLE_RANK.get(a.roleKey) ?? 99) - (ROLE_RANK.get(b.roleKey) ?? 99) ||
+        a.id - b.id ||
         a.name.localeCompare(b.name)
     );
 

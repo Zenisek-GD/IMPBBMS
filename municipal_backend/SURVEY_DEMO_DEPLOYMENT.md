@@ -187,20 +187,25 @@ All accounts share the same password: **`Passw0rd!`** (2FA is turned off for dir
 | Role | Official Name | Department | Login Email |
 | :--- | :--- | :--- | :--- |
 | **System Administrator** | Joel R. Fabricante | IT Office | `admin@roxas-lgu.ph` |
-| **HOPE (Municipal Mayor)** | Engr. Jerwin S. Dimapilis | Office of the Mayor | `mayor@roxas-lgu.ph` |
-| **BAC Chairperson** | Atty. Rodel V. Manalo | Bids & Awards Committee | `bac.chair@roxas-lgu.ph` |
-| **BAC Vice-Chairperson** | Engr. Arturo M. Beltran | Bids & Awards Committee | `bac.vice@roxas-lgu.ph` |
-| **BAC Member (Primary)** | Engr. Cristina P. Bautista | Bids & Awards Committee | `bac.member@roxas-lgu.ph` |
-| **BAC Member 2** | Arch. Danilo G. Reyes | Bids & Awards Committee | `bac.member2@roxas-lgu.ph` |
-| **BAC Member 3** | Ma. Lourdes V. Salazar | Bids & Awards Committee | `bac.member3@roxas-lgu.ph` |
-| **BAC Secretariat** | Marilou D. Ceniza | BAC Secretariat | `bac.secretariat@roxas-lgu.ph` |
+| **HOPE (Municipal Mayor)** | Engr. Erwin S. Dimapilis | Office of the Mayor | `mayor@roxas-lgu.ph` |
+| **BAC Chairperson** | Aurora C. Siñel, MBO | Bids & Awards Committee | `bac.chair@roxas-lgu.ph` |
+| **BAC Vice-Chairperson** | Engr. Froiland R. Arimado | Bids & Awards Committee | `bac.vice@roxas-lgu.ph` |
+| **BAC Member (Primary)** | Nerissa R. Quintinio | Bids & Awards Committee | `bac.member@roxas-lgu.ph` |
+| **BAC Member 2** | Nerissa C. Gutierrez | Bids & Awards Committee | `bac.member2@roxas-lgu.ph` |
+| **BAC Member 3** | Benito Q. Ballesteros | Bids & Awards Committee | `bac.member3@roxas-lgu.ph` |
+| **BAC Head Secretariat** | Peter Francis Alanes | BAC Secretariat | `bac.secretariat@roxas-lgu.ph` |
+| **BAC Secretariat 2** | Lucia A. Coching | BAC Secretariat | `bac.secretariat2@roxas-lgu.ph` |
+| **BAC Secretariat 3** | Maribel C. Fabello | BAC Secretariat | `bac.secretariat3@roxas-lgu.ph` |
+| **BAC Secretariat 4** | Maricar M. Garcia | BAC Secretariat | `bac.secretariat4@roxas-lgu.ph` |
+| **BAC Secretariat 5** | Gisselle Merez | BAC Secretariat | `bac.secretariat5@roxas-lgu.ph` |
 | **TWG Member** | Engr. Noel A. Villamor | Technical Working Group | `twg@roxas-lgu.ph` |
 | **Head of Office** | Engr. Roberto C. Soriano | Engineering (Head of ENGR/GSO/HEALTH/IT) | `office.head@roxas-lgu.ph` |
 | **Department Requester** | Dr. Anna Liza R. Cortez | Municipal Engineering Office | `requester@roxas-lgu.ph` |
-| **Budget Officer** | Elena S. Villaflor | Municipal Budget Office | `budget@roxas-lgu.ph` |
+| **Municipal Budget Officer** | Aurora Cajilig Siñel | Municipal Budget Office | `budget@roxas-lgu.ph` |
+| **Budget Officer I** | Agnes Balaibo Antaran | Municipal Budget Office | `budget2@roxas-lgu.ph` |
 | **Planning Officer (MPDC)** | Engr. Ferdinand T. Morales | Planning & Development Office | `planning@roxas-lgu.ph` |
 | **Sanggunian Secretary** | Atty. Clarissa P. Mendoza | Office of the Sangguniang Bayan | `sanggunian@roxas-lgu.ph` |
-| **Municipal Accountant** | Ramon T. Delos Reyes | Municipal Accounting Office | `accountant@roxas-lgu.ph` |
+| **Municipal Accountant** | Suzainne Sioco Tesorero | Municipal Accounting Office | `accountant@roxas-lgu.ph` |
 | **Municipal Treasurer** | Lorna F. Aguinaldo | Municipal Treasurer's Office | `treasurer@roxas-lgu.ph` |
 | **Internal Auditor** | Grace B. Mendoza | Internal Audit Service | `auditor@roxas-lgu.ph` |
 | **Observer / Public Auditor** | Fr. Antonio L. Perez | External (MFPO) | `observer@roxas-lgu.ph` |

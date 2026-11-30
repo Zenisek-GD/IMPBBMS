@@ -20,6 +20,7 @@ import {
   verifyCitations,
   verifyBriefNumericGrounding,
   detectProhibitedPolicyIntent,
+  findCachedExecutiveBrief,
   generateExecutiveBrief,
   answerPolicyQuestion,
   resetModelCircuitBreakers,
@@ -985,4 +986,45 @@ test("HTTP AI DSS routes enforce authentication (401) and block unauthorized rol
     server.closeAllConnections?.();
     await new Promise((resolve) => server.close(resolve));
   }
+});
+
+test("findCachedExecutiveBrief hydrates matching cached briefs without calling Gemini and maps seeded role keys", async () => {
+  const sampleOverview = {
+    fiscalYear: 2026,
+    thin: false,
+    headline: { totalAppropriated: 10_000_000, totalGrossExpenses: 1_000_000, utilisationRatio: 0.1 },
+    riskSignals: { summary: { total: 0, high: 0, medium: 0, low: 0 }, reversionRisks: [], splittingRisks: [], biddingRisks: [], operationalRisks: [] },
+  };
+  const sanitized = sanitizeDssPayloadForAi(sampleOverview, "municipalAccountant");
+  assert.equal(sanitized.roleLabel, "Municipal Accountant");
+  assert.equal(sanitizeDssPayloadForAi(sampleOverview, "bacChairperson").roleLabel, "BAC Chairperson");
+
+  const miss = await findCachedExecutiveBrief({
+    fiscalYear: 2026,
+    roleKey: "hope",
+    dssOverview: sampleOverview,
+    deps: {
+      env: { GEMINI_API_KEY: "test-key" },
+      loadChunks: async () => [],
+      findCached: async () => null,
+    },
+  });
+  assert.equal(miss, null);
+
+  const hit = await findCachedExecutiveBrief({
+    fiscalYear: 2026,
+    roleKey: "hope",
+    dssOverview: sampleOverview,
+    deps: {
+      env: { GEMINI_API_KEY: "test-key" },
+      loadChunks: async () => [],
+      findCached: async ({ kind, cacheKey }) => {
+        assert.equal(kind, "brief");
+        assert.equal(cacheKey.length, 64);
+        return { responsePayload: { executiveSummary: "Cached brief summary", priorities: [], citations: [] } };
+      },
+    },
+  });
+  assert.equal(hit.cached, true);
+  assert.equal(hit.executiveSummary, "Cached brief summary");
 });

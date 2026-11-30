@@ -500,7 +500,8 @@ export const getPublicProject = async (id) => {
   return applyProjectDemonstration(buildProject(entry, chainFor(entry.id, grouped), { detailed: true, modeNames, financialPosition: positions.get(Number(entry.id)) }));
 };
 
-// Counts describe the visible register. Financial totals describe municipal records.
+// Counts and financial totals describe all visible published records on the
+// portal, including completed contracts and projects with Notices of Award.
 export const getPublicSummary = async (filters = {}) => {
   const projects = await listPublicProjects(filters);
   const lastUpdatedAt = projects.reduce((latest, project) => {
@@ -510,12 +511,21 @@ export const getPublicSummary = async (filters = {}) => {
     return latest;
   }, null);
 
-  // Contract totals describe awards; only approved closeouts recognize savings.
+  const committedAmountFor = (project) =>
+    project.financials.contractAmount ??
+    project.financials.awardedAmount ??
+    project.reportedAward?.amount ??
+    0;
+
   const municipalProjects = projects.filter((project) => project.recordSource !== "academic");
-  const financialProjects = municipalProjects.filter((project) => !project.historicalDemonstration);
-  const contractedProjects = financialProjects.filter((project) => project.financials.contractAmount);
+  const financialProjects = projects.filter((project) => !project.historicalDemonstration);
+  const signedContracts = financialProjects.filter((project) => project.financials.contractAmount);
+  const awardedOnly = financialProjects.filter(
+    (project) => !project.financials.contractAmount && committedAmountFor(project) > 0
+  );
+  const contractedProjects = financialProjects.filter((project) => committedAmountFor(project) > 0);
   const budgetOfContracted = sumMoney(contractedProjects, (project) => project.financials.plannedAmount);
-  const totalContracted = sumMoney(contractedProjects, (project) => project.financials.contractAmount);
+  const totalContracted = sumMoney(contractedProjects, committedAmountFor);
 
   return {
     fiscalYear: fiscalYearFilter(filters.fiscalYear ?? "all") ?? "all",
@@ -530,12 +540,15 @@ export const getPublicSummary = async (filters = {}) => {
     awarded: projects.filter((project) => project.category === "awarded").length,
     ongoing: projects.filter((project) => project.category === "ongoing").length,
     upcoming: projects.filter((project) => project.category === "upcoming").length,
-    totalBudget: sumMoney(municipalProjects, (project) => project.financials.plannedAmount),
+    totalBudget: sumMoney(projects, (project) => project.financials.plannedAmount),
     totalSupplierPaid: sumMoney(financialProjects, (project) => project.financials.supplierPaid),
     totalTaxesWithheld: sumMoney(financialProjects, (project) => project.financials.taxesWithheld),
     totalRetention: sumMoney(financialProjects, (project) => project.financials.retention),
     totalUnpaid: sumMoney(financialProjects, (project) => project.financials.unpaid),
     totalContracted,
+    signedContractTotal: sumMoney(signedContracts, (project) => project.financials.contractAmount),
+    signedContractCount: signedContracts.length,
+    awardedOnlyCount: awardedOnly.length,
     // Kept for comparison with procurement plans; this is not recognized savings.
     budgetOfContracted,
     contractedProjects: contractedProjects.length,

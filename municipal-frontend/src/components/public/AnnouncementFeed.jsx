@@ -167,36 +167,32 @@ function SolicitationFacts({ entry, compact = false }) {
   )
 }
 
-// ── The lead story ──────────────────────────────────────────────────────────
 function LeadArticle({ entry }) {
   return (
-    <article className="border-b border-border-muted pb-8">
+    <article className="min-w-0 rounded-2xl border border-border-muted bg-surface p-4 shadow-xs sm:p-7">
       <Kicker entry={entry} />
 
-      <h3 className="mt-3 max-w-3xl text-[clamp(20px,5.5vw,28px)] leading-[1.2] font-semibold tracking-[-0.025em] break-words text-navy">
+      <h3 className="mt-3 max-w-3xl text-[clamp(19px,4.5vw,26px)] leading-[1.2] font-bold tracking-[-0.025em] break-words text-navy">
         {entry.title}
       </h3>
 
       {entry.projectTitle && (
-        <p className="mt-2 text-[13.5px] break-words text-navy">
+        <p className="mt-2 text-[13.5px] font-medium break-words text-text-secondary">
           {entry.implementingUnit ? `${entry.implementingUnit} · ` : ''}
           {entry.projectTitle}
         </p>
       )}
 
-      {/* The full body on the lead, not an excerpt: a procurement notice is short
-          and the reader who came for it should not have to click through.
-          `whitespace-pre-line` is what makes the plain-text authoring field
-          enough — the paragraphs an officer typed survive without the form ever
-          having accepted markup. */}
       {entry.body && (
-        <p className="mt-4 max-w-3xl text-[15px] leading-relaxed break-words whitespace-pre-line text-navy">
+        <p className="mt-4 max-w-3xl text-[14.5px] leading-relaxed break-words whitespace-pre-line text-navy">
           {entry.body}
         </p>
       )}
 
       {entry.referenceNo && (
-        <p className="mt-4 font-mono text-[12px] break-words text-navy">Ref. {entry.referenceNo}</p>
+        <p className="mt-4 inline-block max-w-full rounded-full border border-border-muted bg-sidebar px-3 py-0.5 font-mono text-[11.5px] break-all text-text-secondary">
+          Ref. {entry.referenceNo}
+        </p>
       )}
 
       {entry.source === 'solicitation' && <SolicitationFacts entry={entry} />}
@@ -211,7 +207,7 @@ function LeadArticle({ entry }) {
       {entry.projectId && (
         <Link
           to={`/projects/${entry.projectId}`}
-          className="mt-5 inline-flex items-center gap-1.5 rounded-full bg-accent px-4 py-2 text-[13px] font-medium text-accent-fg transition-opacity hover:opacity-90"
+          className="mt-5 inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-full bg-accent px-5 py-2 text-[13px] font-semibold text-accent-fg transition-opacity active:scale-[0.98] hover:opacity-90 sm:min-h-10 sm:w-auto"
         >
           View the project record <ArrowRight size={14} />
         </Link>
@@ -220,31 +216,30 @@ function LeadArticle({ entry }) {
   )
 }
 
-// ── A card in the grid below the lead ───────────────────────────────────────
 function ArticleCard({ entry }) {
   return (
-    <article className="flex flex-col rounded-xl border border-border-strong bg-surface p-5 shadow-sm">
+    <article className="flex min-w-0 flex-col rounded-2xl border border-border-muted bg-surface p-4 shadow-xs transition-[transform,border-color,box-shadow] duration-150 sm:p-5 hover:-translate-y-0.5 hover:border-accent/40 hover:shadow-md">
       <Kicker entry={entry} />
 
-      <h3 className="mt-2.5 text-[17px] leading-snug font-semibold tracking-[-0.015em] text-navy">
+      <h3 className="mt-2.5 text-[16px] leading-snug font-semibold tracking-[-0.015em] break-words text-navy sm:text-[16.5px]">
         {entry.title}
       </h3>
 
       {entry.projectTitle && (
-        <p className="mt-1 text-[12.5px] text-navy">
+        <p className="mt-1 text-[12.5px] break-words text-text-secondary">
           {entry.implementingUnit ? `${entry.implementingUnit} · ` : ''}
           {entry.projectTitle}
         </p>
       )}
 
       {entry.body && (
-        <p className="mt-2.5 text-[13.5px] leading-relaxed text-navy">
+        <p className="mt-2.5 text-[13.5px] leading-relaxed break-words text-text-secondary">
           {excerpt(entry.body, 190)}
         </p>
       )}
 
       {entry.referenceNo && (
-        <p className="mt-3 font-mono text-[11.5px] text-navy">Ref. {entry.referenceNo}</p>
+        <p className="mt-3 font-mono text-[11.5px] break-all text-text-faint">Ref. {entry.referenceNo}</p>
       )}
 
       {entry.source === 'solicitation' && <SolicitationFacts entry={entry} compact />}
@@ -260,9 +255,9 @@ function ArticleCard({ entry }) {
       {entry.projectId && (
         <Link
           to={`/projects/${entry.projectId}`}
-          className="mt-auto pt-4 text-[13px] font-medium text-success decoration-1 underline-offset-2 hover:underline"
+          className="mt-auto inline-flex min-h-11 items-center gap-1.5 pt-3 text-[13px] font-semibold text-accent underline-offset-4 hover:underline"
         >
-          View the project record →
+          View the project record <ArrowRight size={13} aria-hidden="true" />
         </Link>
       )}
     </article>

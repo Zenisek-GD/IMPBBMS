@@ -210,7 +210,7 @@ export default function ProjectTimeline({ events = [], disclosure, phases = [] }
                   type="button"
                   onClick={() => toggle(group.key)}
                   aria-expanded={isOpen}
-                  className="flex w-full items-center gap-3 py-3 text-left transition-colors hover:bg-sidebar/60"
+                  className="flex min-h-[56px] w-full items-center gap-3 py-3.5 text-left transition-colors active:bg-sidebar/80 hover:bg-sidebar/60"
                 >
                   <span
                     className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border text-[10.5px] font-semibold ${

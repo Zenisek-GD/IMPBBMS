@@ -168,9 +168,12 @@ test("the completed procurement is publicly visible, with municipal totals and p
       assert.equal(summary.completed, 1);
       assert.equal(summary.ongoing, 4);
       assert.equal(summary.academicProjects, 1);
-      assert.equal(summary.totalBudget, rows.slice(1).reduce((sum, row) => sum + row.financials.plannedAmount, 0));
-      assert.equal(summary.totalContracted, 0);
-      assert.equal(summary.totalGrossExpenses, 0);
+      assert.equal(summary.totalBudget, rows.reduce((sum, row) => sum + row.financials.plannedAmount, 0));
+      assert.equal(
+        summary.totalContracted,
+        rows.reduce((sum, row) => sum + (row.financials.contractAmount ?? row.financials.awardedAmount ?? row.reportedAward?.amount ?? 0), 0)
+      );
+      assert.equal(summary.totalGrossExpenses, c.awardAmount);
       assert.ok(!(await get("/transparency/app?fiscalYear=2026", role)).some((row) => row.id === projectId));
       assert.ok(!(await get("/transparency/procurements", role)).some((row) => row.id === rfq.id));
       assert.ok(!(await get("/transparency/awards", role)).some((row) => row.id === award.id));

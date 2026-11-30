@@ -30,7 +30,7 @@ export default function ResponsiveSelect({
         className={`flex min-h-11 w-full items-center justify-between gap-2 text-left text-[13px] font-medium text-navy transition-colors focus:outline-none focus:ring-2 focus:ring-accent/25 disabled:cursor-not-allowed disabled:opacity-50 md:hidden ${mobileClassName}`}
       >
         <span className="min-w-0 flex-1 truncate">{selected?.label}</span>
-        <ChevronDown size={16} className="shrink-0 text-text-faint" aria-hidden="true" />
+        <ChevronDown size={16} className="shrink-0 opacity-70" aria-hidden="true" />
       </button>
       <select
         id={id}

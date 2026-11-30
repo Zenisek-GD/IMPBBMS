@@ -18,6 +18,7 @@ import { getPolicyIndexStats } from "../services/policyRag.js";
 import {
   getAiConfig,
   getModelHealthSummary,
+  findCachedExecutiveBrief,
   generateExecutiveBrief,
   answerPolicyQuestion,
 } from "../services/geminiDssService.js";
@@ -343,10 +344,19 @@ export const buildDssOverview = async (rawFiscalYear, { user = null } = {}) => {
   };
 };
 
-// GET /api/dss — fast, 100% deterministic (never calls Gemini on page load)
+// GET /api/dss — fast, 100% deterministic (never calls Gemini on page load;
+// hydrates a matching cached AI brief from MySQL when available)
 export const getDssOverview = async (req, res) => {
   const overview = await buildDssOverview(req.query.fiscalYear, { user: req.currentUser });
-  res.json(overview);
+  const roleKey = req.currentUser?.Role?.key ?? "authorizedOfficer";
+  const cachedBrief = overview.aiStatus?.configured
+    ? await findCachedExecutiveBrief({
+        fiscalYear: overview.fiscalYear,
+        roleKey,
+        dssOverview: overview,
+      }).catch(() => null)
+    : null;
+  res.json({ ...overview, cachedBrief });
 };
 
 // POST /api/dss/ai/brief — on-demand AI Executive & Audit Brief (Gemini + RAG)

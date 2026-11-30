@@ -26,8 +26,25 @@ export const updateLandingFaqs = (faqs) =>
   apiClient.patch('/settings/landing-faqs', { faqs }).then((res) => res.data)
 
 // ── Public branding (no auth) ───────────────────────────────────────────────
-export const fetchPublicBranding = () =>
-  apiClient.get('/public/branding').then((res) => res.data)
+let publicBrandingCache = null
+let publicBrandingPending = null
+
+export const fetchPublicBranding = () => {
+  if (publicBrandingCache && publicBrandingCache.expiresAt > Date.now()) {
+    return Promise.resolve(publicBrandingCache.data)
+  }
+  if (publicBrandingPending) return publicBrandingPending
+  publicBrandingPending = apiClient
+    .get('/public/branding')
+    .then((res) => {
+      publicBrandingCache = { data: res.data, expiresAt: Date.now() + 5 * 60_000 }
+      return res.data
+    })
+    .finally(() => {
+      publicBrandingPending = null
+    })
+  return publicBrandingPending
+}
 
 export const LGU_TYPE_LABELS = {
   province: 'Province',

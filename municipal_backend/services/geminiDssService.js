@@ -228,9 +228,13 @@ const ROLE_LABELS = {
   budgetOfficer: "Municipal Budget Officer",
   internalAuditor: "Internal Auditor",
   accountant: "Municipal Accountant",
+  municipalAccountant: "Municipal Accountant",
   treasurer: "Municipal Treasurer",
+  municipalTreasurer: "Municipal Treasurer",
   bacChair: "BAC Chairperson",
+  bacChairperson: "BAC Chairperson",
   bacViceChair: "BAC Vice-Chairperson",
+  bacViceChairperson: "BAC Vice-Chairperson",
   bacMember: "BAC Member",
   bacSecretariat: "BAC Secretariat",
   systemAdministrator: "System Administrator",
@@ -241,9 +245,13 @@ const ROLE_BRIEF_PLAYBOOKS = {
   budgetOfficer: "Prioritize fiscal authority: unprogrammed/unobligated MOOE & PS appropriations facing LGC Sec. 322 reversion, department obligation pacing, eligible savings closeout/augmentation under LGC Sec. 336, and LGC Sec. 344 certifications.",
   internalAuditor: "Prioritize compliance & integrity forensics: potential contract splitting clusters (IRR Sec. 22), post-opening ABC clustering (IRR Sec. 59), single-bidder tenders & award concentration, contract delays, and any summarized security/integrity findings.",
   accountant: "Prioritize financial accountability: unpaid obligations, obligation vs disbursement gaps, withheld taxes/retention liabilities (never treat as savings), COA capitalization rules, and liquidated damages on delayed contracts.",
+  municipalAccountant: "Prioritize financial accountability: unpaid obligations, obligation vs disbursement gaps, withheld taxes/retention liabilities (never treat as savings), COA capitalization rules, and liquidated damages on delayed contracts.",
   treasurer: "Prioritize cash & fund availability: cash backing for pending requisitions and unpaid obligations, LGC Sec. 344 fund-availability certifications, and year-end cash pacing.",
+  municipalTreasurer: "Prioritize cash & fund availability: cash backing for pending requisitions and unpaid obligations, LGC Sec. 344 fund-availability certifications, and year-end cash pacing.",
   bacChair: "Prioritize procurement pipeline execution: unfinished solicitations vs remaining fiscal days, mandatory pre-bid/posting windows, failed biddings requiring IRR Sec. 64 review, pending reconsiderations, and single-bidder specification checks.",
+  bacChairperson: "Prioritize procurement pipeline execution: unfinished solicitations vs remaining fiscal days, mandatory pre-bid/posting windows, failed biddings requiring IRR Sec. 64 review, pending reconsiderations, and single-bidder specification checks.",
   bacViceChair: "Prioritize BAC quorum continuity, active solicitation bottlenecks, failed-bidding reviews, and competition health indicators.",
+  bacViceChairperson: "Prioritize BAC quorum continuity, active solicitation bottlenecks, failed-bidding reviews, and competition health indicators.",
   bacMember: "Prioritize technical evaluation readiness, blind evaluation compliance, failed-bidding reviews, and competition health indicators.",
   bacSecretariat: "Prioritize administrative compliance: PhilGEPS posting records, observer 5-day notices (IRR Sec. 43), APP consolidation/posting, and stalled procurement schedules.",
   systemAdministrator: "Prioritize system-level operational readiness, fiscal timeline risks, and high-level integrity/governance indicators.",
@@ -1006,6 +1014,54 @@ const defaultWriteAudit = async (entry) => {
   }
 };
 
+const buildBriefCacheKey = ({ fiscalYear, roleKey, model, corpusFingerprint, sanitized }) =>
+  crypto
+    .createHash("sha256")
+    .update(
+      JSON.stringify({
+        v: 2,
+        fiscalYear: String(fiscalYear),
+        roleKey,
+        model,
+        corpusFingerprint,
+        sanitized,
+      })
+    )
+    .digest("hex");
+
+// Read-only cache lookup so GET /api/dss can immediately hydrate a previously
+// synthesized AI brief (0ms, zero Gemini API cost) when live records have not changed.
+export const findCachedExecutiveBrief = async ({
+  fiscalYear = "all",
+  roleKey = "authorizedOfficer",
+  dssOverview,
+  deps = {},
+} = {}) => {
+  const env = deps.env ?? process.env;
+  const config = getAiConfig(env);
+  if (!config.configured) return null;
+
+  const sanitized = sanitizeDssPayloadForAi(dssOverview, roleKey);
+  const loadChunks = deps.loadChunks ?? loadActivePolicyChunks;
+  const allChunks = await loadChunks();
+  const corpusFingerprint = getCorpusFingerprint(allChunks);
+  const cacheKey = buildBriefCacheKey({
+    fiscalYear,
+    roleKey,
+    model: config.model,
+    corpusFingerprint,
+    sanitized,
+  });
+
+  const findCached = deps.findCached ?? defaultFindCached;
+  const cachedRow = await findCached({ kind: "brief", cacheKey });
+  if (!cachedRow?.responsePayload) return null;
+  return {
+    ...cachedRow.responsePayload,
+    cached: true,
+  };
+};
+
 // ── 1. On-Demand AI Executive & Audit Brief ──────────────────────────────────
 export const generateExecutiveBrief = async ({
   fiscalYear = "all",
@@ -1031,19 +1087,13 @@ export const generateExecutiveBrief = async ({
   const allChunks = await loadChunks();
   const corpusFingerprint = getCorpusFingerprint(allChunks);
 
-  const cacheKey = crypto
-    .createHash("sha256")
-    .update(
-      JSON.stringify({
-        v: 2,
-        fiscalYear: String(fiscalYear),
-        roleKey,
-        model: config.model,
-        corpusFingerprint,
-        sanitized,
-      })
-    )
-    .digest("hex");
+  const cacheKey = buildBriefCacheKey({
+    fiscalYear,
+    roleKey,
+    model: config.model,
+    corpusFingerprint,
+    sanitized,
+  });
 
   const findCached = deps.findCached ?? defaultFindCached;
   if (!forceRefresh) {

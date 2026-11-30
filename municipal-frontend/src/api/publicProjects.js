@@ -5,41 +5,70 @@ import { apiClient } from './client'
 // kept in their own module so that stays obvious.
 const PUBLIC = '/public'
 
-export const fetchPublicOverview = (params = {}) =>
-  apiClient.get(`${PUBLIC}/projects/overview`, { params }).then((res) => res.data)
+// Short-lived in-memory cache + in-flight promise deduplication so switching
+// between Home, Projects, Announcements, Officials, About, and Project Detail
+// feels instant without hitting the server redundantly.
+const CACHE_TTL_MS = 45_000
+const responseCache = new Map()
+const inFlight = new Map()
 
-export const fetchPublicFilters = () =>
-  apiClient.get(`${PUBLIC}/projects/filters`).then((res) => res.data)
+function cachedGet(url, params, { fresh = false } = {}) {
+  const key = params ? `${url}?${JSON.stringify(params)}` : url
+  const now = Date.now()
+  if (!fresh) {
+    const hit = responseCache.get(key)
+    if (hit && hit.expiresAt > now) {
+      return Promise.resolve(hit.data)
+    }
+    const pending = inFlight.get(key)
+    if (pending) return pending
+  }
 
-export const fetchPublicProjects = (params = {}) =>
-  apiClient.get(`${PUBLIC}/projects`, { params }).then((res) => res.data)
+  const request = apiClient
+    .get(url, params ? { params } : undefined)
+    .then((res) => {
+      responseCache.set(key, { data: res.data, expiresAt: Date.now() + CACHE_TTL_MS })
+      return res.data
+    })
+    .finally(() => {
+      inFlight.delete(key)
+    })
 
-export const fetchPublicProject = (id) =>
-  apiClient.get(`${PUBLIC}/projects/${id}`).then((res) => res.data)
+  inFlight.set(key, request)
+  return request
+}
 
-export const fetchProjectTimeline = (id) =>
-  apiClient.get(`${PUBLIC}/projects/${id}/timeline`).then((res) => res.data)
+export const fetchPublicOverview = (params = {}, options) =>
+  cachedGet(`${PUBLIC}/projects/overview`, params, options)
 
-export const fetchProjectDocuments = (id) =>
-  apiClient.get(`${PUBLIC}/projects/${id}/documents`).then((res) => res.data)
+export const fetchPublicFilters = (options) =>
+  cachedGet(`${PUBLIC}/projects/filters`, null, options)
+
+export const fetchPublicProjects = (params = {}, options) =>
+  cachedGet(`${PUBLIC}/projects`, params, options)
+
+export const fetchPublicProject = (id, options) =>
+  cachedGet(`${PUBLIC}/projects/${id}`, null, options)
+
+export const fetchProjectTimeline = (id, options) =>
+  cachedGet(`${PUBLIC}/projects/${id}/timeline`, null, options)
+
+export const fetchProjectDocuments = (id, options) =>
+  cachedGet(`${PUBLIC}/projects/${id}/documents`, null, options)
 
 // Names and offices of the officials accountable for these records. Carries no
 // contact details by design — see listPublicOfficials in the backend.
-export const fetchPublicOfficials = () =>
-  apiClient.get(`${PUBLIC}/officials`).then((res) => res.data)
+export const fetchPublicOfficials = (options) =>
+  cachedGet(`${PUBLIC}/officials`, null, options)
 
 // Curated public help content. The endpoint returns published entries only.
-export const fetchPublicLandingFaqs = () =>
-  apiClient.get(`${PUBLIC}/faqs`).then((res) => res.data)
+export const fetchPublicLandingFaqs = (options) =>
+  cachedGet(`${PUBLIC}/faqs`, null, options)
 
 // Written notices and currently-open solicitations, merged. Each entry carries
 // a `source` of 'announcement' or 'solicitation'.
-export const fetchAnnouncements = () =>
-  apiClient.get(`${PUBLIC}/announcements`).then((res) => res.data)
-
-// No open-calls helper here any more. The list of calls an application can be
-// recorded against is now an authenticated, permission-gated call used by the
-// officer at the counter — see fetchOpenCalls in api/announcements.js.
+export const fetchAnnouncements = (options) =>
+  cachedGet(`${PUBLIC}/announcements`, null, options)
 
 // Built rather than fetched: the browser follows this as a normal download, so
 // the file never passes through axios.

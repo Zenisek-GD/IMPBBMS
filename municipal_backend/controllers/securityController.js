@@ -248,6 +248,15 @@ export const updateAlert = async (req, res) => {
   })));
 };
 
+// Discrepancy alert types superseded by an authorised integrity rebaseline.
+// Behavioural alerts and broken audit-chain alerts are deliberately excluded.
+export const INTEGRITY_DISCREPANCY_TYPES = [
+  "recordInsertedOutsideSystem",
+  "recordModifiedOutsideSystem",
+  "recordDeletedOutsideSystem",
+  "privilegeChanged",
+];
+
 // ── Baseline ─────────────────────────────────────────────────────────────────
 // Fingerprints everything currently in the database and treats it as
 // authorised. Needed once after seeding or a deliberate data import; without it
@@ -256,7 +265,8 @@ export const updateAlert = async (req, res) => {
 // It is also, unavoidably, the way to make evidence of tampering disappear —
 // so it is restricted, requires a stated reason, and is audited loudly.
 export const rebaselineIntegrity = async (req, res) => {
-  if (!req.body.reason?.trim()) {
+  const reason = req.body.reason?.trim();
+  if (!reason) {
     return res.status(400).json({
       message:
         "Record why the baseline is being reset. This makes any existing discrepancy stop being reported, so it must be explained.",
@@ -266,21 +276,36 @@ export const rebaselineIntegrity = async (req, res) => {
   const counts = await rebaseline();
   const total = Object.values(counts).reduce((sum, n) => sum + n, 0);
 
+  const [resolvedAlerts] = await SecurityAlert.update(
+    {
+      status: "resolved",
+      resolutionNote: `Integrity baseline reset: ${reason}`,
+      resolvedAt: new Date(),
+      resolvedById: req.currentUser?.id ?? null,
+    },
+    {
+      where: {
+        status: { [Op.in]: ["open", "acknowledged"] },
+        type: { [Op.in]: INTEGRITY_DISCREPANCY_TYPES },
+      },
+    }
+  );
+
   await auditFromRequest(req, {
     actionType: AUDIT_ACTIONS.SECURITY_BASELINE_RESET,
     entityRef: "security",
-    summary: `Integrity baseline reset over ${total} record(s): ${req.body.reason.trim()}`,
-    afterState: { counts, reason: req.body.reason.trim() },
+    summary: `Integrity baseline reset over ${total} record(s)${resolvedAlerts ? `, resolved ${resolvedAlerts} open integrity alert(s)` : ""}: ${reason}`,
+    afterState: { counts, resolvedAlerts, reason },
   });
 
   await notifyByPermission("security.view", {
     type: NOTIFICATION_EVENTS.SECURITY_ALERT,
     title: "Integrity baseline was reset",
-    body: `${req.currentUser.name} re-baselined ${total} records: ${req.body.reason.trim()}`,
+    body: `${req.currentUser.name} re-baselined ${total} records (${resolvedAlerts} open integrity alert(s) resolved): ${reason}`,
     link: "/admin/security",
     refEntity: "security",
     severity: "warning",
   });
 
-  res.json({ rebaselined: true, counts, total });
+  res.json({ rebaselined: true, counts, total, resolvedAlerts });
 };

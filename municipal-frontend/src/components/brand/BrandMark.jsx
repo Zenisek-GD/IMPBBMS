@@ -4,19 +4,24 @@
 export default function BrandMark({ className = '', alt = 'ProcureNance logo', priority = false }) {
   // BASE_URL-aware so the logo still resolves when the app is served from a
   // subpath (e.g. Cloudflare Pages preview URLs). A plain "/file.png" 404s there.
-  const src = `${import.meta.env.BASE_URL}procurenance-logo.png`
+  const webpSrc = `${import.meta.env.BASE_URL}procurenance-logo.webp`
+  const pngSrc = `${import.meta.env.BASE_URL}procurenance-logo.png`
   return (
-    <img
-      src={src}
-      alt={alt}
-      width="768"
-      height="768"
-      decoding="async"
-      loading={priority ? 'eager' : 'lazy'}
-      // The supplied PNG already carries a transparent alpha channel. Keep the
-      // mark unframed, with only a subtle halo in dark mode so its dark edges
-      // remain visible without restoring a white logo tile.
-      className={`shrink-0 object-contain dark:drop-shadow-[0_0_7px_rgba(255,255,255,0.42)] ${className}`}
-    />
+    <picture className="inline-flex shrink-0">
+      <source srcSet={webpSrc} type="image/webp" />
+      <img
+        src={pngSrc}
+        alt={alt}
+        width="192"
+        height="192"
+        decoding="async"
+        fetchPriority={priority ? 'high' : undefined}
+        loading={priority ? 'eager' : 'lazy'}
+        // The supplied mark carries a transparent alpha channel. Keep it
+        // unframed, with only a subtle halo in dark mode so its dark edges
+        // remain visible without restoring a white logo tile.
+        className={`shrink-0 object-contain dark:drop-shadow-[0_0_7px_rgba(255,255,255,0.42)] ${className}`}
+      />
+    </picture>
   )
 }

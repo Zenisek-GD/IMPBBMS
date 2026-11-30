@@ -21,7 +21,7 @@ import ResponsiveSelect from '../ui/ResponsiveSelect'
 //     the difference between routing and disappearing.
 
 const inputClass =
-  'w-full rounded-md border border-border-strong bg-surface px-3.5 py-2.5 text-[13.5px] text-navy transition-colors placeholder:text-text-secondary focus:border-accent focus:ring-2 focus:ring-accent/15 focus:outline-none'
+  'min-h-11 w-full rounded-xl border border-border-strong bg-surface px-3.5 py-2.5 text-[16px] text-navy transition-colors placeholder:text-text-secondary focus:border-accent focus:ring-2 focus:ring-accent/15 focus:outline-none sm:rounded-md sm:text-[13.5px]'
 
 const Field = ({ label, hint, children }) => (
   <div>
@@ -86,8 +86,8 @@ export default function ContactPanel() {
   }
 
   return (
-    <div className="mt-8 grid gap-4 lg:grid-cols-[1.6fr_1fr]">
-      <form onSubmit={submit} className="rounded-xl border border-border-strong bg-surface p-6 shadow-sm">
+    <div className="mt-4 grid gap-4 lg:grid-cols-[1.6fr_1fr]">
+      <form onSubmit={submit} className="rounded-2xl border border-border-muted bg-sidebar/40 p-5 sm:p-6">
         <div className="flex flex-col gap-5">
           <Field label="What is this about?" hint={chosen?.hint}>
             <ResponsiveSelect
@@ -142,6 +142,7 @@ export default function ContactPanel() {
             <Field label="Your name (optional)">
               <input
                 type="text"
+                autoComplete="name"
                 value={form.senderName}
                 onChange={set('senderName')}
                 maxLength={190}
@@ -151,6 +152,8 @@ export default function ContactPanel() {
             <Field label="Your email (optional)">
               <input
                 type="email"
+                inputMode="email"
+                autoComplete="email"
                 value={form.senderEmail}
                 onChange={set('senderEmail')}
                 maxLength={190}
@@ -195,17 +198,17 @@ export default function ContactPanel() {
       </form>
 
       <aside className="flex flex-col gap-4">
-        <section className="rounded-xl border border-border-strong bg-surface p-5 shadow-sm">
-          <span className="flex size-9 items-center justify-center rounded-lg bg-info-soft text-info">
+        <section className="rounded-2xl border border-border-muted bg-sidebar/40 p-5">
+          <span className="flex size-9 items-center justify-center rounded-xl bg-accent/10 text-accent">
             <ShieldQuestion size={17} />
           </span>
           <h3 className="mt-3.5 text-[15px] font-semibold text-navy">Where your message goes</h3>
-          <p className="mt-1.5 text-[13.5px] leading-relaxed text-navy">
+          <p className="mt-1.5 text-[13.5px] leading-relaxed text-text-secondary">
             Messages are routed by subject to the office responsible for it, and appear in that
             officer&rsquo;s queue inside the system. They are not published on this site.
           </p>
-          <p className="mt-3 border-t border-border-muted pt-3 text-[12.5px] leading-relaxed text-navy">
-            <span className="font-medium text-navy">Not a formal protest.</span> Challenging a BAC
+          <p className="mt-3 border-t border-border-muted pt-3 text-[12.5px] leading-relaxed text-text-secondary">
+            <span className="font-semibold text-navy">Not a formal protest.</span> Challenging a BAC
             decision requires a request for reconsideration, then a protest, under RA 12009 Sec.
             83–85 — with fee and sworn certifications, filed through your bidder account, not here.
           </p>

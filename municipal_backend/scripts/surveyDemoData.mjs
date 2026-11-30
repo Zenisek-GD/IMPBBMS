@@ -519,7 +519,7 @@ export const PUBLIC_GENERAL_ANNOUNCEMENT = {
   pinned: true,
   publishedAt: atManila("2026-10-01T08:30"),
   venue: "BAC Secretariat Office, Municipal Hall, Roxas, Oriental Mindoro",
-  contactPerson: "Marilou D. Ceniza, Head of BAC Secretariat",
+  contactPerson: "Peter Francis Alanes, Head of BAC Secretariat",
   contactEmail: "bac.secretariat@roxas-lgu.ph",
   contactPhone: "+63 43 289 1405",
   body:

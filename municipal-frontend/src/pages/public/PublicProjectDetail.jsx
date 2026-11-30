@@ -17,6 +17,7 @@ import {
 import * as publicApi from '../../api/publicProjects'
 import { fetchPublicBranding } from '../../api/settings'
 import PublicHeader from '../../components/public/PublicHeader'
+import PublicAmbientCanvas from '../../components/public/PublicAmbientCanvas'
 import ReportIssueButton from '../../components/public/ReportIssueButton'
 import PublicFooter from '../../components/public/PublicFooter'
 import ProjectTimeline from '../../components/public/ProjectTimeline'
@@ -51,10 +52,10 @@ const readable = (value) =>
 
 function Section({ title, icon: Icon, children, action }) {
   return (
-    <section className="overflow-hidden rounded-lg border border-border-muted bg-surface">
-      <header className="flex items-center justify-between gap-3 border-b border-border-muted px-4 py-3">
-        <h2 className="flex items-center gap-2 text-[13px] font-semibold text-navy">
-          {Icon && <Icon size={16} />}
+    <section className="overflow-hidden rounded-2xl border border-border-muted bg-surface shadow-xs">
+      <header className="flex items-center justify-between gap-3 border-b border-border-muted px-5 py-3.5">
+        <h2 className="flex items-center gap-2 text-[13.5px] font-semibold text-navy">
+          {Icon && <Icon size={16} className="text-accent" />}
           {title}
         </h2>
         {action}
@@ -67,8 +68,8 @@ function Section({ title, icon: Icon, children, action }) {
 function Field({ label, value, mono }) {
   return (
     <div>
-      <p className="text-[11px] tracking-[0.03em] text-navy uppercase">{label}</p>
-      <p className={`mt-0.5 break-words text-[13px] text-navy ${mono ? 'font-mono text-xs break-all' : ''}`}>{value ?? '—'}</p>
+      <p className="text-[11px] font-medium tracking-[0.04em] text-text-secondary uppercase">{label}</p>
+      <p className={`mt-1 break-words text-[13.5px] font-medium text-navy ${mono ? 'font-mono text-xs break-all' : ''}`}>{value ?? '—'}</p>
     </div>
   )
 }
@@ -115,51 +116,90 @@ function RecordTable({ columns, rows, empty }) {
     })
 
   return (
-    <div
-      className="overflow-x-auto overscroll-x-contain"
-      role="region"
-      aria-label="Project records table. Scroll horizontally to view all columns."
-      tabIndex={0}
-    >
-      <table className="w-full min-w-[44rem] text-left">
-        <thead className="bg-sidebar">
-          <tr>
-            {columns.map(([label, , sortable]) =>
-              sortable ? (
-                <SortableTh
-                  key={label}
-                  sortKey={label}
-                  activeKey={sort?.label ?? null}
-                  direction={sort?.direction ?? null}
-                  onSort={toggle}
-                >
-                  {label}
-                </SortableTh>
-              ) : (
-                <Th key={label}>{label}</Th>
-              )
-            )}
-          </tr>
-        </thead>
-        <tbody>
-          {visible.map((row, index) => (
-            <tr key={index} className="border-t border-border-muted">
-              {columns.map(([label, accessor]) => (
-                // `text-navy`, matching the Field values in Budget and
-                // Financial Information. These cells were the muted secondary
-                // grey, so the same fact — an amount, a date, a status — was
-                // drawn in two different colours depending on which block of
-                // the page it appeared in, and the reference-number columns
-                // (which set text-navy inline) read as black beside them.
-                <td key={label} className="px-4 py-2.5 text-[13px] whitespace-nowrap text-navy">
-                  {accessor(row)}
-                </td>
-              ))}
+    <>
+      {/* Mobile native stacked record cards — eliminates awkward horizontal table panning on phones */}
+      <ul className="divide-y divide-border-muted md:hidden">
+        {visible.map((row, index) => {
+          const [firstLabel, firstAccessor] = columns[0]
+          const lastCol = columns.length > 1 ? columns[columns.length - 1] : null
+          const middleCols = columns.slice(1, lastCol ? -1 : undefined)
+          return (
+            <li key={index} className="space-y-3 px-4 py-3.5">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="min-w-0 flex-1">
+                  <p className="text-[10.5px] font-semibold tracking-[0.04em] text-text-faint uppercase">
+                    {firstLabel}
+                  </p>
+                  <div className="mt-0.5 break-words text-[13.5px] font-semibold text-navy">
+                    {firstAccessor(row)}
+                  </div>
+                </div>
+                {lastCol && (
+                  <span className="shrink-0 rounded-full border border-border-muted bg-sidebar px-2.5 py-0.5 text-[11px] font-semibold text-navy">
+                    {lastCol[1](row)}
+                  </span>
+                )}
+              </div>
+              {middleCols.length > 0 && (
+                <dl className="grid grid-cols-2 gap-x-4 gap-y-2.5 border-t border-border-muted/60 pt-2.5">
+                  {middleCols.map(([label, accessor]) => (
+                    <div key={label} className="min-w-0">
+                      <dt className="text-[10.5px] font-medium tracking-[0.04em] text-text-secondary uppercase">
+                        {label}
+                      </dt>
+                      <dd className="tabular-nums mt-0.5 break-words text-[13px] font-medium text-navy">
+                        {accessor(row)}
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+              )}
+            </li>
+          )
+        })}
+      </ul>
+
+      {/* Desktop & tablet sortable table */}
+      <div
+        className="hidden overflow-x-auto overscroll-x-contain md:block"
+        role="region"
+        aria-label="Project records table. Scroll horizontally to view all columns."
+        tabIndex={0}
+      >
+        <table className="w-full min-w-[44rem] text-left">
+          <thead className="bg-sidebar">
+            <tr>
+              {columns.map(([label, , sortable]) =>
+                sortable ? (
+                  <SortableTh
+                    key={label}
+                    sortKey={label}
+                    activeKey={sort?.label ?? null}
+                    direction={sort?.direction ?? null}
+                    onSort={toggle}
+                  >
+                    {label}
+                  </SortableTh>
+                ) : (
+                  <Th key={label}>{label}</Th>
+                )
+              )}
             </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+          </thead>
+          <tbody>
+            {visible.map((row, index) => (
+              <tr key={index} className="border-t border-border-muted">
+                {columns.map(([label, accessor]) => (
+                  <td key={label} className="px-4 py-2.5 text-[13px] whitespace-nowrap text-navy">
+                    {accessor(row)}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </>
   )
 }
 
@@ -212,8 +252,8 @@ export default function PublicProjectDetail() {
     // switch, so moving between tabs is instant and a citizen who lands here
     // from a link is not made to wait twice.
     Promise.allSettled([
-      publicApi.fetchProjectTimeline(id),
-      publicApi.fetchProjectDocuments(id),
+      publicApi.fetchProjectTimeline(id, { fresh: extrasAttempt > 0 }),
+      publicApi.fetchProjectDocuments(id, { fresh: extrasAttempt > 0 }),
     ]).then(([timeline, documents]) => {
       if (!cancelled) setExtras({
         id,
@@ -239,9 +279,13 @@ export default function PublicProjectDetail() {
 
   if (status === 'loading') {
     return (
-      <div className="public-portal flex min-h-[100svh] min-h-[100dvh] flex-col bg-canvas">
-        <PublicHeader systemName={branding?.systemName} />
-        <main id="main-content" className="flex-1 px-8 py-16 text-center text-[13px] text-navy">Loading project…</main>
+      <div className="public-portal relative flex min-h-[100svh] min-h-[100dvh] flex-col bg-[#061812]">
+        <PublicHeader systemName={branding?.systemName} overHero />
+        <main id="main-content" className="relative z-20 min-h-[85svh] flex-1 overflow-x-clip bg-canvas pb-16 md:rounded-b-[32px] md:shadow-[0_32px_90px_-12px_rgba(0,0,0,0.45)]">
+          <div className="bg-[#082019] pt-28 pb-12 text-center text-white">
+            <p className="text-[13px] text-white/80">Loading published project record…</p>
+          </div>
+        </main>
         <PublicFooter transparencyFooter={branding?.transparencyFooter} systemName={branding?.systemName} />
       </div>
     )
@@ -249,24 +293,27 @@ export default function PublicProjectDetail() {
 
   if (status !== 'ready') {
     return (
-      <div className="public-portal flex min-h-[100svh] min-h-[100dvh] flex-col bg-canvas">
-        <PublicHeader systemName={branding?.systemName} />
-        <main id="main-content" className="mx-auto w-full max-w-3xl flex-1 px-6 py-16 text-center">
-          <FileWarning size={26} className="mx-auto text-navy" />
-          <h1 className="mt-3 text-lg font-semibold text-navy">
-            {status === 'notFound' ? 'This project is not published' : 'Records could not be loaded'}
-          </h1>
-          <p className="mx-auto mt-1.5 max-w-md text-[13px] text-navy">
-            {status === 'notFound'
-              ? 'It may still be in preparation, or the link may be incorrect. Only projects the LGU has approved appear here.'
-              : 'The transparency service is not responding. Please try again shortly.'}
-          </p>
-          <Link
-            to="/?view=projects#records"
-            className="mt-5 inline-flex items-center gap-1.5 rounded border border-navy px-4 py-2 text-[11px] font-medium tracking-[0.03em] text-navy uppercase"
-          >
-            <ArrowLeft size={13} /> Back to procurement records
-          </Link>
+      <div className="public-portal relative flex min-h-[100svh] min-h-[100dvh] flex-col bg-[#061812]">
+        <PublicHeader systemName={branding?.systemName} overHero />
+        <main id="main-content" className="relative z-20 min-h-[85svh] flex-1 overflow-x-clip bg-canvas pb-16 md:rounded-b-[32px] md:shadow-[0_32px_90px_-12px_rgba(0,0,0,0.45)]">
+          <div className="bg-[#082019] pt-28 pb-10" />
+          <div className="mx-auto w-full max-w-3xl px-6 py-16 text-center">
+            <FileWarning size={26} className="mx-auto text-navy" />
+            <h1 className="mt-3 text-lg font-semibold text-navy">
+              {status === 'notFound' ? 'This project is not published' : 'Records could not be loaded'}
+            </h1>
+            <p className="mx-auto mt-1.5 max-w-md text-[13px] text-text-secondary">
+              {status === 'notFound'
+                ? 'It may still be in preparation, or the link may be incorrect. Only projects the LGU has approved appear here.'
+                : 'The transparency service is not responding. Please try again shortly.'}
+            </p>
+            <Link
+              to="/?view=projects#records"
+              className="mt-5 inline-flex items-center gap-1.5 rounded-full border border-border-strong px-5 py-2.5 text-[12.5px] font-semibold text-navy hover:bg-sidebar"
+            >
+              <ArrowLeft size={14} /> Back to procurement records
+            </Link>
+          </div>
         </main>
         <PublicFooter transparencyFooter={branding?.transparencyFooter} systemName={branding?.systemName} />
       </div>
@@ -277,28 +324,83 @@ export default function PublicProjectDetail() {
   const { financials, records } = project
 
   return (
-    <div className="public-portal flex min-h-[100svh] min-h-[100dvh] flex-col bg-canvas">
-      <PublicHeader systemName={branding?.systemName} />
+    <div className="public-portal relative flex min-h-[100svh] min-h-[100dvh] flex-col bg-[#061812]">
+      <PublicHeader systemName={branding?.systemName} overHero />
 
-      <main id="main-content" className="mx-auto w-full max-w-7xl flex-1 px-4 py-8 sm:px-8">
-        <Link
-          to="/?view=projects#records"
-          className="inline-flex min-h-11 items-center gap-1.5 px-1 text-[12px] font-medium tracking-[0.02em] text-navy hover:text-navy"
-        >
-          <ArrowLeft size={14} /> Back to procurement records
-        </Link>
+      <main
+        id="main-content"
+        className="relative z-20 min-h-[78svh] flex-1 overflow-x-clip rounded-b-[24px] bg-canvas pb-16 shadow-[0_24px_70px_-12px_rgba(0,0,0,0.45)] sm:pb-20 md:rounded-b-[32px] md:shadow-[0_32px_90px_-12px_rgba(0,0,0,0.45)]"
+      >
+        <PublicAmbientCanvas />
 
-        <header className="mt-4">
+        {/* Full-bleed dark civic header band consistent with every public page */}
+        <header className="relative z-10 overflow-hidden bg-[#082019] pt-[calc(4.75rem+env(safe-area-inset-top))] pb-8 text-white sm:pt-28 sm:pb-12">
+          <img
+            src="/images/roxas-municipal-hall.webp"
+            alt=""
+            aria-hidden="true"
+            decoding="async"
+            fetchPriority="high"
+            className="pointer-events-none absolute inset-0 h-full w-full object-cover object-[center_36%] opacity-42"
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 bg-gradient-to-b from-[#061813]/84 via-[#08211a]/72 to-[#061914]/94"
+          />
+
+          <div className="relative z-10 mx-auto max-w-7xl px-4 sm:px-8">
+            <Link
+              to="/?view=projects#records"
+              className="inline-flex min-h-10 items-center gap-1.5 rounded-full border border-white/20 bg-white/10 px-3.5 py-1 text-[12px] font-medium text-white/90 backdrop-blur-md transition-colors hover:bg-white/20 hover:text-white"
+            >
+              <ArrowLeft size={14} /> Back to procurement records
+            </Link>
+
+            <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-300/35 bg-emerald-500/20 px-3 py-0.5 text-[11.5px] font-semibold text-emerald-100 backdrop-blur-md">
+                  <style.icon size={12} /> {publicProjectStatus(project, style.label)}
+                </span>
+                <span className="rounded-full border border-white/22 bg-white/10 px-2.5 py-0.5 text-[11px] font-semibold tracking-[0.03em] text-white/90 backdrop-blur-md">
+                  FY {project.fiscalYear}
+                </span>
+                {project.referenceNo && (
+                  <span className="max-w-full break-all rounded-full border border-white/22 bg-white/10 px-2.5 py-0.5 font-mono text-[11px] font-medium text-white/85 backdrop-blur-md">
+                    {project.referenceNo}
+                  </span>
+                )}
+              </div>
+              <ReportIssueButton project={project} tone="hero" />
+            </div>
+
+            <h1 className="mt-4 max-w-4xl break-words text-[clamp(1.45rem,3.4vw,2.25rem)]! leading-[1.15]! font-bold tracking-[-0.025em] text-white!">
+              {project.projectTitle}
+            </h1>
+            <p className="mt-2 break-words text-[13.5px] font-medium text-emerald-100/90">
+              {project.implementingUnit}
+              {project.procurementMode && ` · ${project.procurementMode}`}
+            </p>
+            {project.description && (
+              <p className="mt-3 max-w-3xl text-[13.5px] leading-relaxed text-white/80">
+                {project.description}
+              </p>
+            )}
+          </div>
+        </header>
+
+        <div className="relative z-10 mx-auto w-full max-w-7xl px-4 pt-7 sm:px-8">
           {project.ongoingDemonstration && (
-            <p className="mb-4 text-sm text-navy">
+            <p className="mb-4 rounded-xl border border-border-muted bg-surface/90 px-4 py-3 text-sm text-navy">
               Local demonstration for October 15–November 6, 2026. Bid opening is complete and technical review is in progress.
             </p>
           )}
           {project.historicalDemonstration && (
-            <p className="mb-4 text-sm text-navy">Implementation, acceptance and payment figures are historical demonstration records.</p>
+            <p className="mb-4 rounded-xl border border-border-muted bg-surface/90 px-4 py-3 text-sm text-navy">
+              Implementation, acceptance and payment figures are historical demonstration records.
+            </p>
           )}
           {project.clientReportedStatus && (
-            <div className="mb-4 text-sm text-navy">
+            <div className="mb-4 rounded-xl border border-border-muted bg-surface/90 px-4 py-3 text-sm text-navy">
               <p><strong>Client-reported status</strong> · {project.clientReportedStatus}</p>
               {project.clientReportedStatus === 'Awarded / For implementation' && project.documentedThrough && (
                 <p className="mt-1">The local workflow remains at the recovered requisition draft. The client reports later procurement milestones.</p>
@@ -306,7 +408,7 @@ export default function PublicProjectDetail() {
             </div>
           )}
           {project.historicalAward && (
-            <section className="mb-4 rounded-lg border border-border-strong bg-surface p-4" aria-label="Award record">
+            <section className="mb-4 rounded-2xl border border-border-muted bg-surface/92 p-4 shadow-xs" aria-label="Award record">
               <p className="text-sm text-navy">The client form documents this procurement through receipt of the Notice of Award.</p>
               {project.clientReportedStatus && !project.contractNo && <p className="mt-2 text-sm text-navy">Contract, delivery, acceptance and payment records are unavailable.</p>}
               <p className="mt-2 text-sm text-navy">{project.historicalAward.resolutionNumber} · Supplier receipt {project.historicalAward.supplierReceivedAt}</p>
@@ -316,7 +418,7 @@ export default function PublicProjectDetail() {
             </section>
           )}
           {project.reportedAward && (
-            <section className="mb-4 rounded-lg border border-border-strong bg-surface p-4 text-sm text-navy" aria-label="Client-reported award">
+            <section className="mb-4 rounded-2xl border border-border-muted bg-surface/92 p-4 text-sm text-navy shadow-xs" aria-label="Client-reported award">
               <p className="font-semibold">Client-reported Notice of Award</p>
               <p className="mt-1">{project.reportedAward.noaNumber} · {shortDate(project.reportedAward.noaDate)} · {peso(project.reportedAward.amount)}</p>
               <p className="mt-1">{project.reportedAward.recommendedSupplier} · {project.reportedAward.resolutionNumber}</p>
@@ -324,7 +426,7 @@ export default function PublicProjectDetail() {
             </section>
           )}
           {project.demonstration && (
-            <section className="mb-4 rounded-lg border border-border-strong bg-surface p-4" aria-label="Completed demonstration scenario">
+            <section className="mb-4 rounded-2xl border border-border-muted bg-surface/92 p-4 shadow-xs" aria-label="Completed demonstration scenario">
               <h2 className="font-bold text-navy">Completed demonstration</h2>
               <p className="mt-2 text-sm text-navy">{project.demonstration.notice}</p>
               <p className="mt-2 text-sm text-navy">Source: {project.demonstration.source}</p>
@@ -333,47 +435,47 @@ export default function PublicProjectDetail() {
               </ol>
             </section>
           )}
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <span
-                className={`inline-flex items-center gap-1.5 rounded-sm border px-2 py-0.5 text-[11px] font-medium tracking-[0.03em] uppercase ${style.className}`}
-              >
-                <style.icon size={12} /> {publicProjectStatus(project, style.label)}
-              </span>
-              <span className="rounded-sm border border-border-muted bg-surface px-2 py-0.5 text-[11px] font-medium tracking-[0.03em] text-navy">
-                FY {project.fiscalYear}
-              </span>
-              {project.referenceNo && (
-              <span className="max-w-full break-all rounded-sm border border-border-muted bg-surface px-2 py-0.5 font-mono text-[11px] text-navy">
-                  {project.referenceNo}
-                </span>
-              )}
-            </div>
-            <ReportIssueButton project={project} />
-          </div>
 
-          <h1 className="mt-3 max-w-4xl break-words text-lg leading-tight font-bold tracking-[-0.02em] text-navy sm:text-[22px]">
-            {project.projectTitle}
-          </h1>
-          <p className="mt-1.5 break-words text-sm text-navy">
-            {project.implementingUnit}
-            {project.procurementMode && ` · ${project.procurementMode}`}
-          </p>
-          {project.description && (
-            <p className="mt-3 max-w-4xl text-[13px] leading-relaxed text-navy">{project.description}</p>
-          )}
-        </header>
+          {/* At-a-glance Financial Summary Strip */}
+          <div className="grid grid-cols-2 gap-px overflow-hidden rounded-2xl border border-border-muted bg-border-muted shadow-xs lg:grid-cols-4">
+            <div className="min-w-0 bg-surface px-3.5 py-3.5 sm:px-5 sm:py-4">
+              <p className="text-[10.5px] font-semibold tracking-[0.05em] text-text-secondary uppercase sm:text-[11px]">Approved Budget</p>
+              <p className="tabular-nums mt-1 break-words text-[16.5px] font-bold tracking-[-0.02em] text-navy sm:mt-1.5 sm:text-[21px]">
+                {peso(financials.budget)}
+              </p>
+            </div>
+            <div className="min-w-0 bg-surface px-3.5 py-3.5 sm:px-5 sm:py-4">
+              <p className="text-[10.5px] font-semibold tracking-[0.05em] text-text-secondary uppercase sm:text-[11px]">
+                {financials.contractAmount != null ? 'Contract Amount' : 'Awarded Amount'}
+              </p>
+              <p className="tabular-nums mt-1 break-words text-[16.5px] font-bold tracking-[-0.02em] text-navy sm:mt-1.5 sm:text-[21px]">
+                {peso(financials.contractAmount ?? financials.awardedAmount)}
+              </p>
+            </div>
+            <div className="min-w-0 bg-surface px-3.5 py-3.5 sm:px-5 sm:py-4">
+              <p className="text-[10.5px] font-semibold tracking-[0.05em] text-text-secondary uppercase sm:text-[11px]">Gross Expenses</p>
+              <p className="tabular-nums mt-1 break-words text-[16.5px] font-bold tracking-[-0.02em] text-navy sm:mt-1.5 sm:text-[21px]">
+                {project.clientReportedStatus && !records.payments.length ? 'Not available' : peso(financials.grossExpenses)}
+              </p>
+            </div>
+            <div className="min-w-0 bg-surface px-3.5 py-3.5 sm:px-5 sm:py-4">
+              <p className="text-[10.5px] font-semibold tracking-[0.05em] text-text-secondary uppercase sm:text-[11px]">Public Savings</p>
+              <p className={`tabular-nums mt-1 break-words text-[16.5px] font-bold tracking-[-0.02em] sm:mt-1.5 sm:text-[21px] ${financials.savings > 0 ? 'text-success' : 'text-navy'}`}>
+                {financials.savings !== null ? peso(financials.savings) : '—'}
+              </p>
+            </div>
+          </div>
 
         {/* Lifecycle stepper — the whole journey at a glance, from request to
             completion, with the stage actually reached marked. */}
-        <section className="mt-6 overflow-hidden rounded-lg border border-border-muted bg-surface">
-          <div className="flex items-center justify-between border-b border-border-muted px-4 py-3">
-            <h2 className="text-[13px] font-semibold text-navy">Project Lifecycle</h2>
-            <span className="text-[11px] tracking-[0.03em] text-navy uppercase">
+        <section className="mt-5 overflow-hidden rounded-2xl border border-border-muted bg-surface shadow-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-muted px-5 py-3.5">
+            <h2 className="text-[13.5px] font-semibold text-navy">Project Lifecycle</h2>
+            <span className="rounded-full bg-sidebar px-3 py-0.5 text-[11px] font-semibold tracking-[0.03em] text-text-secondary uppercase">
               {project.reportedAward ? `Local record · ${project.phaseLabel}` : project.documentedThrough ? `Client reports through ${project.documentedThrough.toLowerCase()}` : `${project.phaseLabel} · ${project.progressPercent}%`}
             </span>
           </div>
-          <ol className="grid gap-x-4 gap-y-5 px-4 py-4 sm:grid-cols-2 lg:grid-cols-4">
+          <ol className="grid gap-x-5 gap-y-5 px-5 py-5 sm:grid-cols-2 lg:grid-cols-4">
             {project.demonstration && <p className="mb-3 text-sm text-navy">Official record progress below is separate from the completed demonstration milestones above.</p>}
             {project.phases.map((phase) => (
               <li key={phase.key} className="flex items-start gap-3">
@@ -404,23 +506,29 @@ export default function PublicProjectDetail() {
           </ol>
         </section>
 
-        <nav className="mt-6 grid w-full grid-cols-3 gap-1 rounded-xl border border-border-muted bg-surface p-1 shadow-sm sm:inline-flex sm:w-auto sm:gap-0.5 sm:rounded-full" aria-label="Project sections">
+        <nav className="mt-6 grid w-full grid-cols-3 gap-1 rounded-2xl border border-border-muted bg-surface p-1 shadow-xs sm:inline-flex sm:w-auto sm:gap-0.5 sm:rounded-full" aria-label="Project sections">
           {TABS.map((item) => (
             <button
               key={item.key}
               type="button"
               onClick={() => setTab(item.key)}
               aria-pressed={tab === item.key}
-              className={`flex min-h-11 min-w-0 items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-center text-[11px] font-medium transition-colors sm:min-h-0 sm:gap-2 sm:rounded-full sm:px-4 sm:py-1.5 sm:text-[13px] sm:whitespace-nowrap ${
+              className={`flex min-h-11 min-w-0 items-center justify-center gap-1.5 rounded-xl px-2 py-2 text-center text-[12px] font-medium whitespace-nowrap transition-colors active:scale-[0.98] sm:min-h-0 sm:gap-2 sm:rounded-full sm:px-4 sm:py-1.5 sm:text-[13px] ${
                 tab === item.key
-                  ? 'bg-accent text-accent-fg shadow-sm'
+                  ? 'bg-accent text-accent-fg shadow-xs'
                   : 'text-navy hover:bg-navy-tint hover:text-navy'
               }`}
             >
-              <item.icon size={13} />
-              {item.label}
+              <item.icon size={14} className="shrink-0" aria-hidden="true" />
+              {item.key === 'timeline' ? (
+                <span>
+                  <span className="sr-only sm:not-sr-only">Transparency </span>Timeline
+                </span>
+              ) : (
+                <span>{item.label}</span>
+              )}
               {item.key === 'documents' && documents.length > 0 && (
-                <span className={tab === item.key ? 'text-white/70' : 'text-navy'}>{documents.length}</span>
+                <span className={tab === item.key ? 'text-white/80' : 'text-text-secondary'}>{documents.length}</span>
               )}
             </button>
           ))}
@@ -648,9 +756,9 @@ export default function PublicProjectDetail() {
                       </div>
                       <a
                         href={publicApi.projectDocumentUrl(project.id, document.id)}
-                        className="flex min-h-11 shrink-0 items-center gap-1.5 rounded border border-navy px-3 py-1.5 text-[11px] font-medium tracking-[0.03em] text-navy uppercase hover:bg-accent hover:text-accent-fg sm:min-h-0"
+                        className="flex min-h-11 w-full shrink-0 items-center justify-center gap-1.5 rounded-full border border-accent/30 bg-accent/10 px-4 py-2 text-[12.5px] font-semibold text-accent transition-colors active:scale-[0.98] hover:bg-accent hover:text-accent-fg sm:min-h-10 sm:w-auto sm:py-1.5 sm:text-[12px]"
                       >
-                        <Download size={13} /> Download
+                        <Download size={13} /> Download PDF
                       </a>
                     </li>
                   ))}
@@ -659,6 +767,7 @@ export default function PublicProjectDetail() {
             </Section>
           </div>
         )}
+        </div>
       </main>
 
       <PublicFooter transparencyFooter={branding?.transparencyFooter} systemName={branding?.systemName} />
