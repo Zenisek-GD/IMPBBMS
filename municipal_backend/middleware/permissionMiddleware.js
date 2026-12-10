@@ -7,11 +7,7 @@ import { Permission } from "../models/permissionModel.js";
 // revokes old sessions without relying on coarse DATETIME precision.
 export { credentialStamp } from "../services/authPolicy.js";
 export const passwordSessionValid = (req, user) => {
-  // loginSessionExpiresAt is issued and persisted by the server at login. Do
-  // not reread the current admin policy here: changing it must not shorten or
-  // extend an already authenticated session. Check it here rather than
-  // indirectly through `sessionExpired`: this primitive must fail closed even
-  // when a caller is validating a partially constructed session object.
+  // Validate the persisted idle deadline even with a partial session object.
   const expiresAt = req.session?.loginSessionExpiresAt;
   if (
     !Number.isFinite(req.session?.authAt) ||

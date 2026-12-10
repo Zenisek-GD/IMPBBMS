@@ -56,7 +56,7 @@ export const updateSessionSecurityPolicy = async (req, res) => {
         setting = await SystemSetting.create({
           key: SETTING_KEYS.SESSION_DURATION_MINUTES,
           value: String(sessionDurationMinutes),
-          description: "Maximum lifetime in minutes for newly authenticated browser sessions.",
+          description: "Inactivity timeout in minutes for newly authenticated browser sessions.",
         }, { transaction });
       }
       await audit({
@@ -64,7 +64,7 @@ export const updateSessionSecurityPolicy = async (req, res) => {
         entityRef: "systemSetting", entityId: setting.id,
         actorId: req.currentUser.id, actorName: req.currentUser.name,
         actorRole: req.currentUser.Role.key, ipAddress: req.ip,
-        summary: `Session duration changed from ${currentMinutes} to ${sessionDurationMinutes} minutes`,
+        summary: `Session inactivity timeout changed from ${currentMinutes} to ${sessionDurationMinutes} minutes`,
         beforeState: { sessionDurationMinutes: currentMinutes },
         afterState: { sessionDurationMinutes, appliesTo: "new authenticated sessions" },
       });

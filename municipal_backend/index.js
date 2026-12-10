@@ -33,6 +33,7 @@ import session from "express-session";
 import { DatabaseSessionStore, startAuthExpirationSweep } from "./services/sessionStore.js";
 import { startDatabaseRateLimitSweep } from "./services/databaseRateLimiter.js";
 import { startProcurementDeadlineSweep } from "./services/procurementDeadlineSweep.js";
+import { startSupplyOverdueSweep } from "./services/supplyOverdueSweep.js";
 import { startBackupScheduler } from "./services/backupScheduler.js";
 import { startAiAdvisoryCleanupSweep } from "./services/geminiDssService.js";
 import { sequelize } from "./models/db.js";
@@ -149,6 +150,7 @@ if (!process.env.ELECTRON && process.env.CLOUDFLARE_WORKER !== "true" && SCAN_MI
 if (process.env.CLOUDFLARE_WORKER !== "true") startAuthExpirationSweep();
 if (process.env.NODE_ENV === "production" && process.env.CLOUDFLARE_WORKER !== "true") startDatabaseRateLimitSweep();
 if (process.env.CLOUDFLARE_WORKER !== "true") startProcurementDeadlineSweep();
+if (process.env.CLOUDFLARE_WORKER !== "true" && process.env.NODE_ENV !== "test") startSupplyOverdueSweep();
 if (process.env.CLOUDFLARE_WORKER !== "true") startBackupScheduler(sequelize.config);
 if (process.env.CLOUDFLARE_WORKER !== "true") startAiAdvisoryCleanupSweep();
 

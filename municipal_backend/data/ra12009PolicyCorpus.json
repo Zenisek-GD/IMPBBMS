@@ -5,17 +5,17 @@
     "sectionRef": "RA 12009 Effectivity & Repeal",
     "title": "New Government Procurement Act Repeal of RA 9184",
     "topicTags": ["ra 12009", "ngpa", "ra 9184", "repeal", "effectivity", "governing principles"],
-    "content": "Republic Act No. 12009 (New Government Procurement Act, signed 20 July 2024 and effective 13 August 2024) repealed RA 9184 (Government Procurement Reform Act) and Commonwealth Act No. 138. Procurement under ProcureNance follows RA 12009 and its Implementing Rules and Regulations (1st Edition, as of 30 March 2026), grounded on transparency, competitiveness, efficiency, proportionality, accountability, public monitoring, procurement professionalization, sustainability, and value for money.",
-    "sourceReference": "RA 12009; IRR 1st Ed. (2026)"
+    "content": "Republic Act No. 12009 (New Government Procurement Act, signed 20 July 2024 and effective 13 August 2024) repealed RA 9184 and Commonwealth Act No. 138. The NGPA and its implementing rules govern procurement under principles including transparency, competition, efficiency, proportionality, accountability, public monitoring, sustainability, and value for money.",
+    "sourceReference": "RA 12009; GPPB Resolution No. 02-2025"
   },
   {
-    "chunkKey": "ra12009-sec-7-6-epa",
+    "chunkKey": "ra12009-sec-12-4-epa",
     "law": "RA 12009 IRR",
-    "sectionRef": "IRR Sec. 7.6",
-    "title": "Early Procurement Activities (EPA) — Permissible Scope & Award Prohibition",
-    "topicTags": ["epa", "early procurement", "award", "noa", "ordinance", "indicative app"],
-    "content": "Under IRR Sec. 7.6, Early Procurement Activities (EPA) may be conducted against the Updated Indicative Annual Procurement Plan (revised to the Local Expenditure Program submitted to the Sanggunian) prior to enactment of the Appropriation Ordinance. All procurement activities up to bid evaluation and post-qualification are lawful, but NO Notice of Award (NOA) may be issued and no contract may be awarded until the Appropriation Ordinance is officially enacted and funds are lawfully appropriated.",
-    "sourceReference": "RA 12009 IRR Sec. 7.6"
+    "sectionRef": "IRR Sec. 12.4",
+    "title": "Early Procurement Activities: Funding and Final APP Before Award",
+    "topicTags": ["epa", "early procurement", "award", "noa", "ordinance", "final app", "indicative app", "approved and effective funding"],
+    "content": "Under IRR Sec. 12.4, no award of contract may be made until the appropriate funding has been approved and is effective (for LGUs, the relevant appropriation ordinance), and the Head of the Procuring Entity has approved the Final Annual Procurement Plan (APP). Approval of an Indicative APP permits the start of eligible Early Procurement Activities but does not authorize award or issuance of the Notice of Award.",
+    "sourceReference": "RA 12009 IRR Sec. 12.4"
   },
   {
     "chunkKey": "ra12009-sec-7-7-1-2-indicative",
@@ -113,7 +113,7 @@
     "sectionRef": "IRR Sec. 34.2",
     "title": "Small Value Procurement (SVP) Ceilings for LGUs by Income Classification",
     "topicTags": ["svp", "small value procurement", "ceiling", "municipality", "lgu", "400000", "200000", "income class"],
-    "content": "Under IRR Sec. 34.2, Small Value Procurement ceilings for Local Government Units are lower than the ₱2,000,000 National Government Agency ceiling in Sec. 34.1 and depend on LGU type and income class: for Municipalities, the SVP ceiling is ₱400,000 for 1st, 2nd, and 3rd class municipalities (including Roxas, Oriental Mindoro) and ₱200,000 for 4th and 5th class municipalities. For Provinces: ₱2,000,000 (1st–3rd), ₱1,600,000 (4th), ₱1,200,000 (5th). For Cities: ₱2,000,000 (1st–2nd), ₱1,600,000 (3rd), ₱1,200,000 (4th), ₱800,000 (5th). For Barangays: ₱100,000.",
+    "content": "Under IRR Sec. 34.2, Small Value Procurement ceilings for Local Government Units are lower than the ₱2,000,000 National Government Agency ceiling in Sec. 34.1 and depend on LGU type and income class: for Municipalities, the SVP ceiling is ₱400,000 for 1st, 2nd, and 3rd class municipalities (including Roxas, Oriental Mindoro) and ₱200,000 for 4th and 5th class municipalities. For Provinces: ₱2,000,000 (1st–3rd), ₱1,600,000 (4th), ₱1,200,000 (5th). For Cities: ₱2,000,000 (1st–2nd), ₱1,600,000 (3rd), ₱1,200,000 (4th), ₱800,000 (5th). For Barangays: ₱100,000. The ceiling determines monetary eligibility only. Being over the limit does not by itself prescribe a particular alternative mode or justify changing the ABC. Applicable GPPB adjustments must be checked.",
     "sourceReference": "RA 12009 IRR Sec. 34.2"
   },
   {
@@ -122,7 +122,7 @@
     "sectionRef": "IRR Sec. 34.3(b)",
     "title": "Small Value Procurement Posting Exemption & 3-Day Rule",
     "topicTags": ["svp", "posting", "200000", "3 days", "philgeps", "exemption"],
-    "content": "Under IRR Sec. 34.3(b) and Sec. 50.3.2(c), a Small Value Procurement (SVP) project with an ABC of ₱200,000 or below need not be posted on PhilGEPS. An SVP project with an ABC above ₱200,000 up to the LGU ceiling must be posted on PhilGEPS and municipal premises for at least three (3) calendar days.",
+    "content": "Under IRR Sec. 34.3(b) and Sec. 50.3.2(c), a Small Value Procurement (SVP) project with an ABC of ₱200,000 or below need not be posted on PhilGEPS. An SVP project with an ABC above ₱200,000 up to the LGU ceiling must be posted on PhilGEPS, on the procuring entity's website if available, and on its premises for at least three (3) calendar days.",
     "sourceReference": "RA 12009 IRR Sec. 34.3(b), 50.3.2(c)"
   },
   {
@@ -191,29 +191,47 @@
   {
     "chunkKey": "ra12009-sec-50-3-posting-periods",
     "law": "RA 12009 IRR",
-    "sectionRef": "IRR Sec. 50.3",
-    "title": "PhilGEPS Posting Mandate and Minimum Advertisement Periods",
+    "sectionRef": "IRR Sec. 50.3.1",
+    "title": "Continuous Advertisement of Invitations and Certified Premises Posting",
     "topicTags": ["philgeps", "posting", "7 days", "3 days", "advertisement", "invitation to bid", "timeline"],
-    "content": "Under IRR Sec. 50.3, posting on PhilGEPS makes a procurement opportunity legally public; internal supplier notifications cannot replace PhilGEPS posting, and the Secretariat must record the official PhilGEPS reference number and posting date for COA audit. Under Sec. 50.3.1, Competitive Bidding, Competitive Dialogue, and Unsolicited Offer with Bid Matching must be posted continuously for at least seven (7) calendar days. Under Sec. 50.3.2, Limited Source Bidding and SVP above ₱200,000 require at least three (3) calendar days of posting.",
-    "sourceReference": "RA 12009 IRR Sec. 50.3.1–50.3.2"
+    "content": "For Competitive Bidding, Competitive Dialogue, and Unsolicited Offer with Bid Matching, the notice must be posted continuously for at least seven calendar days from the date of advertisement on PhilGEPS, on the procuring entity's website if available, and on any site prescribed by an applicable foreign government or foreign or international financing institution. A conspicuous premises posting is required for seven calendar days and must be certified by the head of the BAC Secretariat. These advertisement rules are distinct from the pre-bid conference timing under Sec. 51.2.",
+    "sourceReference": "RA 12009 IRR Sec. 50.3.1(a)-(b)"
+  },
+  {
+    "chunkKey": "ra12009-sec-50-3-2-posting-periods",
+    "law": "RA 12009 IRR",
+    "sectionRef": "IRR Sec. 50.3.2",
+    "title": "Three-Day Advertisement for Specified Procurement Modes",
+    "topicTags": ["philgeps", "posting", "3 days", "limited source bidding", "svp"],
+    "content": "IRR Sec. 50.3.2 requires posting for at least three calendar days on PhilGEPS, the procuring entity's website if available, and a conspicuous place on its premises for Limited Source Bidding, Negotiated Procurement after Two Failed Biddings, Small Value Procurement above PHP 200,000, and NGO Participation. SVP at or below PHP 200,000 is exempt under Sec. 34.3(b).",
+    "sourceReference": "RA 12009 IRR Sec. 50.3.2 and 34.3(b)"
   },
   {
     "chunkKey": "ra12009-sec-51-1-prebid",
     "law": "RA 12009 IRR",
     "sectionRef": "IRR Sec. 51.1",
-    "title": "Mandatory Pre-Bid Conference at ₱3,000,000 ABC Floor",
-    "topicTags": ["pre-bid", "prebid", "conference", "3000000", "3 million", "12 days", "mandatory"],
-    "content": "Under IRR Sec. 51.1, a Pre-Bid Conference is mandatory for competitive procurement projects with an Approved Budget for the Contract (ABC) of ₱3,000,000 or more. It must be held at least twelve (12) calendar days before the deadline for submission and receipt of bids so prospective bidders can clarify technical specifications, eligibility requirements, and bidding terms, and must have a recorded date, time, and venue or online meeting link.",
+    "title": "When a Pre-Bid Conference Is Required",
+    "topicTags": ["pre-bid", "prebid", "conference", "3000000", "3 million", "mandatory"],
+    "content": "Under IRR Sec. 51.1, the BAC must hold at least one pre-bid conference for a project with an ABC of PHP 3,000,000 or more under competitive selection such as Competitive Bidding, Competitive Dialogue, Limited Source Bidding, or Unsolicited Offer with Bid Matching. Below that amount, a conference may be held at BAC discretion. With BAC approval, a prospective bidder may also request one in writing. Timing is governed by Sec. 51.2.",
     "sourceReference": "RA 12009 IRR Sec. 51.1"
   },
   {
-    "chunkKey": "ra12009-sec-51-2-supplemental-bulletin",
+    "chunkKey": "ra12009-sec-51-2-prebid-timing",
     "law": "RA 12009 IRR",
-    "sectionRef": "IRR Sec. 51.2 (Supplemental / Bid Bulletins)",
+    "sectionRef": "IRR Sec. 51.2",
+    "title": "Two Minimum Calendar-Day Gaps for the Pre-Bid Conference",
+    "topicTags": ["pre-bid", "prebid", "conference", "timing", "7 days", "12 days", "philgeps", "shortlist", "bid submission deadline"],
+    "content": "The pre-bid conference must be held at least twelve calendar days before the deadline for submission and receipt of bids, and no earlier than seven calendar days after the PhilGEPS posting of the invitation to bid or, for consulting services, determination of the shortlist. Apply both tests independently. The bid opening date is not the submission deadline for calculating this lead time. A seven-day advertisement period alone cannot establish when a pre-bid conference may be held.",
+    "sourceReference": "RA 12009 IRR Sec. 51.2"
+  },
+  {
+    "chunkKey": "ra12009-sec-51-5-supplemental-bulletin",
+    "law": "RA 12009 IRR",
+    "sectionRef": "IRR Sec. 51.5",
     "title": "Clarification Requests and Issuance of Supplemental / Bid Bulletins",
     "topicTags": ["supplemental bulletin", "bid bulletin", "clarification", "amendment", "schedule change", "7 days", "10 days"],
-    "content": "Prospective bidders may request written clarifications on bidding documents at least ten (10) calendar days before the bid submission deadline. Any modification to specifications, bidding terms, or procurement schedules must be issued via a Supplemental/Bid Bulletin posted on PhilGEPS and the municipal portal at least seven (7) calendar days before the submission deadline. Once submissions close, the deadline and pre-bid schedule can no longer be amended.",
-    "sourceReference": "RA 12009 IRR Sec. 51.2; ProcureNance procurementSchedulePolicy.js"
+    "content": "IRR Sec. 51.5.1 requires prospective bidders to submit written clarification requests at least ten calendar days before the submission deadline. The BAC responds by Bid Bulletin at least seven calendar days before the deadline. Under Sec. 51.5.2 the procuring entity may initiate clarifications or amendments subject to the same seven-day limit. Sec. 51.5.3 requires bulletin posting on PhilGEPS, at a conspicuous place on the entity's premises, and on its website or social media platforms if available, or through channels authorized by the GPPB. Sec. 51.4 also governs amendments.",
+    "sourceReference": "RA 12009 IRR Sec. 51.4 and 51.5.1-51.5.3"
   },
   {
     "chunkKey": "ra12009-sec-54-1-two-envelope",
@@ -288,13 +306,13 @@
     "sourceReference": "RA 12009 IRR Sec. 64"
   },
   {
-    "chunkKey": "ra12009-sec-65-award-basis",
+    "chunkKey": "ra12009-sec-49-2-award-criteria",
     "law": "RA 12009 IRR",
-    "sectionRef": "IRR Sec. 65",
-    "title": "Basis of Contract Award — LCRB vs. HRRB",
-    "topicTags": ["award", "noa", "lcrb", "hrrb", "goods", "infrastructure", "consulting", "hope"],
-    "content": "Under IRR Sec. 65, Goods and Infrastructure Projects are awarded to the Lowest Calculated Responsive Bid (LCRB), while Consulting Services are awarded to the Highest Rated Responsive Bid (HRRB) based on the pre-approved quality-financial weighting rubric. The BAC submits its written resolution recommending award to the Head of the Procuring Entity (HoPE), who makes the formal decision to approve or disapprove. AI tools may never select or recommend a winning bidder.",
-    "sourceReference": "RA 12009 IRR Sec. 65"
+    "sectionRef": "IRR Sec. 49.2",
+    "title": "Award Criteria for Goods, Infrastructure, and Consulting",
+    "topicTags": ["evaluation", "award criteria", "lcrb", "mearb", "marb", "hrrb", "goods", "infrastructure", "consulting"],
+    "content": "The BAC determines the applicable award criteria at the pre-procurement conference. For Goods and Infrastructure, the criteria may be Lowest Calculated Responsive Bid (LCRB), Most Economically Advantageous Responsive Bid (MEARB), or Most Advantageous Responsive Bid (MARB), depending on the procurement. For Consulting Services, the applicable criterion is Highest Rated Responsive Bid (HRRB). Use the applicable criterion stated in the bidding documents.",
+    "sourceReference": "RA 12009 IRR Sec. 49.2 and 50.2(d)"
   },
   {
     "chunkKey": "ra12009-scrb-srrb-single-bidder",
@@ -309,10 +327,10 @@
     "chunkKey": "ra12009-sec-66-hope-disapproval",
     "law": "RA 12009 IRR",
     "sectionRef": "IRR Sec. 66",
-    "title": "HoPE Disapproval Grounds and Reservation Clause",
-    "topicTags": ["disapproval", "hope", "mayor", "written grounds", "reservation clause", "reject bids"],
-    "content": "Under IRR Sec. 66, the Head of the Procuring Entity (HoPE / Municipal Mayor) may disapprove a BAC award recommendation or reject bids only on valid, reasonable, and justifiable grounds—such as prima facie evidence of collusion, BAC failure to follow prescribed bidding procedures, or valid economic/project necessity—which must be expressed in writing and furnished to the BAC.",
-    "sourceReference": "RA 12009 IRR Sec. 66"
+    "title": "BAC Recommendation, HoPE Decision, and Notice of Award",
+    "topicTags": ["bac", "award", "approves", "recommendation", "disapproval", "noa", "hope", "written grounds"],
+    "content": "Under Sec. 66.1 the BAC recommends award after completing post-qualification. Under Sec. 66.2 the HoPE or its duly authorized representative approves or disapproves the recommendation. On approval, the approving authority issues the Notice of Award under Sec. 66.3. Disapproval requires valid, reasonable and justifiable grounds under Sec. 70, stated in writing. Before award, any applicable request for reconsideration under Sec. 66.4 must be resolved.",
+    "sourceReference": "RA 12009 IRR Sec. 66.1-66.4"
   },
   {
     "chunkKey": "ra12009-sec-67-contract-signing-ntp",
@@ -374,8 +392,17 @@
     "sectionRef": "IRR Sec. 83–85",
     "title": "Requests for Reconsideration, Protests, Filing Deadlines, and Fees",
     "topicTags": ["protest", "reconsideration", "3 days", "7 days", "fee", "finality", "award blocked"],
-    "content": "Under RA 12009 Rule XVI (IRR Sec. 83–85), a bidder may challenge a BAC decision in two sequential stages: (1) Request for Reconsideration filed with the BAC within three (3) calendar days of notice, resolved by the BAC within seven (7) calendar days; (2) if denied, a verified Protest filed with the HoPE within seven (7) calendar days accompanied by a non-refundable protest fee (0.75% of ABC up to ₱50M), resolved by the HoPE within seven (7) calendar days. Under Sec. 84, no contract award may be made while a protest is pending. Under Sec. 84.3, the LGU Chief Executive's protest decision is final and executory for projects up to ₱1,250,000 (Goods), ₱12,500,000 (Infrastructure), and ₱2,500,000 (Consulting). Under Sec. 85, court action requires exhaustion of this protest process.",
-    "sourceReference": "RA 12009 IRR Sec. 83.1–85"
+    "content": "Under IRR Sec. 83.1, a bidder requests reconsideration from the BAC within three calendar days and the BAC resolves it within seven calendar days. If denied, Sec. 83.2 allows a verified protest to the HoPE within seven calendar days, with the applicable non-refundable fee. The HoPE resolves the protest within seven calendar days under Sec. 84.1. Sec. 85 governs court action after exhaustion of the protest procedure. The separate restriction on award while a protest is pending is in Sec. 86.",
+    "sourceReference": "RA 12009 IRR Sec. 83.1, Sec. 83.2, Sec. 84.1, and Sec. 85"
+  },
+  {
+    "chunkKey": "ra12009-sec-86-award-protest",
+    "law": "RA 12009 IRR",
+    "sectionRef": "IRR Sec. 86",
+    "title": "Effect of Pending Protest on Bidding and Award",
+    "topicTags": ["protest", "unresolved", "award", "suspension", "pending"],
+    "content": "A protest against a decision does not stay or delay the bidding process. The protest must be resolved before an award is made.",
+    "sourceReference": "RA 12009 IRR Sec. 86"
   },
   {
     "chunkKey": "lgc-sec-22-c-contract-authority",

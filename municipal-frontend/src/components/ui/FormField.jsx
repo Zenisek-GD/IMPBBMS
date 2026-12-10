@@ -14,7 +14,7 @@ export const labelClass =
 // toggle; the field is linked to its error message via aria-describedby so
 // screen readers announce it. `required` marks the label with an asterisk —
 // pass it whenever the server rejects an empty value.
-export default function FormField({ label, type = 'text', error, hint, required = false, allowUnavailable = false, registration, ...props }) {
+export default function FormField({ label, labelAction, type = 'text', error, hint, required = false, allowUnavailable = false, registration, ...props }) {
   const [revealed, setRevealed] = useState(false)
   const id = useId()
   const errorId = `${id}-error`
@@ -23,17 +23,21 @@ export default function FormField({ label, type = 'text', error, hint, required 
   const isPassword = type === 'password'
   const inputType = isPassword && revealed ? 'text' : type
   const Input = allowUnavailable && !required && !isPassword ? OptionalWorkflowInput : 'input'
+  const fieldLabel = label ? (
+    <label htmlFor={id} className={labelClass}>
+      {label}
+      {required && <span aria-hidden="true" className="ml-0.5 text-danger">*</span>}
+    </label>
+  ) : null
 
   return (
     <div>
-      {label && (
-        <label htmlFor={id} className={labelClass}>
-          {label}
-          {required && (
-            <span aria-hidden="true" className="ml-0.5 text-danger">*</span>
-          )}
-        </label>
-      )}
+      {fieldLabel && labelAction ? (
+        <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+          {fieldLabel}
+          {labelAction}
+        </div>
+      ) : fieldLabel}
       <div className="relative">
         <Input
           id={id}

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import OptionalWorkflowInput from '../../components/ui/OptionalWorkflowInput'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { ArrowLeftRight, Plus, RefreshCw } from 'lucide-react'
 import * as financeApi from '../../api/finance'
 import { fetchDocuments } from '../../api/documents'
@@ -23,6 +23,7 @@ import TableToolbar from '../../components/ui/TableToolbar'
 import { useTableControls } from '../../components/ui/useTableControls'
 
 const KINDS = { allocation: 'Project allocation', transfer: 'Transfer / realignment', closeout: 'Financial closeout', correction: 'Appropriation correction', migration: 'Documented appropriation migration', reenactment: 'Reenacted budget' }
+const YEAR_END_KINDS = { savingsReview: 'Savings validation', yearEnd: 'Year-end closing', savingsReversion: 'Savings reversion', augmentation: 'Augmentation', reappropriation: 'Supplemental re-appropriation', obligationSettlement: 'Recorded settlement' }
 const CLASSES = { contractSavings: 'Contract savings', unusedAppropriation: 'Unused appropriation', cancelledObligation: 'Cancelled obligation', outstandingRetention: 'Outstanding retention', revertedAmount: 'Reverted amount', other: 'Other documented balance' }
 const STATUS = { draft: 'neutral', submitted: 'warning', approved: 'success', rejected: 'danger' }
 const currency = value => new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP' }).format(Number(value ?? 0))
@@ -31,7 +32,7 @@ const human = value => String(value ?? '—').replace(/([a-z])([A-Z])/g, '$1 $2'
 const dateTime = value => value ? new Date(value).toLocaleString('en-PH') : '—'
 const requestAmount = request => request.kind === 'reenactment' && request.status !== 'approved' ? (request.payload?.reenactmentLines ?? []).reduce((total, line) => total + Math.round(Number(line.amount || 0) * 100), 0) / 100 : request.amount
 const fieldClass = 'mt-1 w-full rounded border border-border-muted bg-surface px-3 py-2 text-sm text-navy'
-const METRICS = { allocated: 'Approved allocation', obligated: 'Obligations', grossExpenses: 'Gross expenses', supplierPaid: 'Supplier payments', taxesWithheld: 'Taxes withheld', retention: 'Retention held', unpaid: 'Unpaid obligations', remainingFunds: 'Remaining project funds', recognizedSavings: 'Approved savings' }
+const METRICS = { allocated: 'Approved allocation', obligated: 'Obligations', grossExpenses: 'Gross expenses', supplierPaid: 'Supplier payments', taxesWithheld: 'Taxes withheld', retention: 'Retention held', unpaid: 'Unpaid obligations', remainingFunds: 'Allocation less gross expenses', recognizedSavings: 'Recorded closeout classification', unobligatedBalance: 'Unobligated balance', remainingValidatedSavings: 'Unused validated savings' }
 
 function Field({ label, children }) {
   return <label className="block text-sm text-text-secondary">{label}{children}</label>
@@ -52,9 +53,13 @@ function RequestedChanges({ request, data }) {
     {request.kind === 'correction' && <p className="text-sm">Current appropriation: {currency(data.appropriations.find(row => Number(row.id) === Number(request.sourceAppropriationId))?.amount)} · Proposed total: {currency(request.amount)}</p>}
     {request.kind === 'reenactment' && <><p className="text-sm">Reviewed recurring income: {currency(payload.recurringIncomeAmount)} · Income review confirmed: {payload.incomeEstimatesReviewed ? 'Yes' : 'No'}</p><ul className="space-y-2 text-sm">{(payload.reenactmentLines ?? []).map(line => <li key={line.sourceAppropriationId}>Prior appropriation #{line.sourceAppropriationId}: {currency(line.amount)} · {human(line.eligibility)}</li>)}</ul></>}
     {Object.entries(confirmations).map(([key, label]) => <p key={key} className="text-sm">{label}: <strong>{payload[key] === true ? 'Yes' : 'No'}</strong></p>)}
+    {YEAR_END_KINDS[request.kind] && <dl className="grid gap-3 text-sm sm:grid-cols-2">{[
+      ['Linked reversion', request.reversionId], ['Effective date', request.kind === 'yearEnd' ? `${request.fiscalYear}-12-31` : payload.effectiveDate],
+      ...Object.entries(payload).filter(([key, value]) => !['evidence', 'effectiveDate'].includes(key) && ['string', 'number', 'boolean'].includes(typeof value)).map(([key, value]) => [human(key), typeof value === 'boolean' ? (value ? 'Yes' : 'No') : value]),
+    ].filter(([, value]) => value != null && value !== '').map(([label, value]) => <div key={label}><dt className="text-xs text-text-secondary">{label}</dt><dd>{value}</dd></div>)}</dl>}
     {request.status !== 'approved' && [request.sourceProjectId, request.destinationProjectId].filter(Boolean).map(id => {
       const project = data.projects.find(row => Number(row.id) === Number(id))
-      return project && <div key={id} className="space-y-2 rounded border border-border-muted p-3"><Position title={project.projectTitle} position={project.financials} /><p className="text-xs text-text-secondary">{project.departmentName} · {human(project.fund)} · {human(project.expenseClass)} · {human(project.sector)} · Appropriation #{project.appropriationId}</p><p className="text-sm">Approved available for transfer: {currency(project.approvedTransferable)}</p></div>
+      return project && <div key={id} className="space-y-2 rounded border border-border-muted p-3"><Position title={project.projectTitle} position={project.financials} /><p className="text-xs text-text-secondary">{project.departmentName} · {human(project.fund)} · {human(project.expenseClass)} · {human(project.sector)} · Appropriation #{project.appropriationId}</p><p className="text-sm">Approved available for allocation transfer: {currency(project.approvedTransferable)}</p>{project.appropriationId && <Link className="text-sm text-navy underline" to={`/budget/year-end?year=${project.fiscalYear}&line=${project.appropriationId}&project=${project.id}`}>Review project budget and procurement balances</Link>}</div>
     })}
   </section>
 }
@@ -150,7 +155,7 @@ function BudgetActionForm({ existing, defaults, data, fiscalYear, onClose, onSav
   </LargeFormPage>
 }
 
-function RequestDetail({ request, data, onEdit, onChanged }) {
+export function RequestDetail({ request, data, onEdit, onChanged }) {
   const { user } = useAuth()
   const permissions = usePermissions()
   const [documents, setDocuments] = useState([])
@@ -175,7 +180,7 @@ function RequestDetail({ request, data, onEdit, onChanged }) {
     catch (err) { setError(err.response?.data?.message ?? 'Could not record this decision.') }
     finally { running.current = false; setBusy(false) }
   }
-  return <Card title={`Request #${request.id} — ${KINDS[request.kind]}`} bodyClassName="space-y-5 p-4">
+  return <Card title={`Request #${request.id} · ${KINDS[request.kind] ?? YEAR_END_KINDS[request.kind]}`} bodyClassName="space-y-5 p-4">
     <div className="flex flex-wrap items-center gap-3"><Badge tone={STATUS[request.status]}>{human(request.status)}</Badge><span className="text-sm">FY {request.fiscalYear} · {currency(requestAmount(request))}</span>{canEdit && <Button variant="secondary" onClick={() => onEdit(request)}>Edit draft</Button>}{canEdit && <Button disabled={busy || documents.length === 0} onClick={() => act('submit')}>{busy ? 'Submitting…' : 'Submit for approval'}</Button>}{canDecide && <><Button disabled={busy} onClick={() => setDecision('approve')}>Review and approve</Button><Button disabled={busy} variant="danger" onClick={() => setDecision('reject')}>Reject request</Button></>}</div>
     {error && <p role="alert" className="text-sm text-danger">{error}</p>}
     <dl className="grid gap-3 text-sm sm:grid-cols-2">{[['Source project', projectName(request.sourceProjectId)], ['Destination project', projectName(request.destinationProjectId)], ['Source appropriation', request.sourceAppropriationId ? `#${request.sourceAppropriationId}` : '—'], ['Destination appropriation', request.destinationAppropriationId ? `#${request.destinationAppropriationId}` : '—'], ['Fund / expense class', `${human(request.fund)} / ${human(request.expenseClass)}`], ['Sector', human(request.sector)], ['Requested by', request.requesterName ?? `Officer #${request.requesterId}`], ['Submitted', dateTime(request.requestedAt)], ['Decision by', request.approverName ?? '—'], ['Decision date', dateTime(request.approvedAt)], ['Classification', CLASSES[request.classification] ?? '—'], ['Authority', request.authorityReference]].map(([label, value]) => <div key={label}><dt className="text-xs text-text-secondary">{label}</dt><dd className="mt-1 break-words text-navy">{value}</dd></div>)}</dl>
@@ -190,6 +195,7 @@ function RequestDetail({ request, data, onEdit, onChanged }) {
 
 export default function BudgetControls() {
   const permissions = usePermissions()
+  const navigate = useNavigate()
   const queue = useActionQueue()
   const refreshQueue = queue.refresh
   const [search, setSearch] = useSearchParams()
@@ -218,9 +224,12 @@ export default function BudgetControls() {
     <div className="flex flex-wrap items-end gap-3"><Field label="Fiscal year"><select className={fieldClass} value={queue.fiscalYear} onChange={event => { queue.setFiscalYear(event.target.value === 'all' ? 'all' : Number(event.target.value)); select(null) }}>{years.map(year => <option key={year} value={year}>{year}</option>)}<option value="all">All fiscal years</option></select></Field><Button variant="secondary" icon={RefreshCw} onClick={refresh}>Refresh</Button><Link className="text-sm text-accent underline" to="/budget/preparation">Annual budget preparation</Link><Link className="text-sm text-accent underline" to="/budget/appropriations">Appropriation ledger</Link></div>
     {error && <p role="alert" className="rounded border border-danger/30 p-3 text-sm text-danger">{error}</p>}
     {loading || data.fiscalYear !== queue.fiscalYear ? <p role="status">Loading budget records…</p> : <>
-      <Card title="Budget requests" icon={ArrowLeftRight} bodyClassName="p-4"><TableToolbar {...table.toolbarProps} searchPlaceholder="Search request, reason or authority…" /><div className="mt-3 overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr>{['Request', 'Action', 'Amount', 'Status', 'Responsible officer', ''].map(label => <th key={label} className="p-3 font-medium text-text-secondary">{label}</th>)}</tr></thead><tbody>{table.pageRows.map(row => <tr key={row.id} className="border-t border-border-muted"><td className="p-3">#{row.id}<span className="block text-xs text-text-secondary">FY {row.fiscalYear}</span></td><td className="p-3">{KINDS[row.kind]}</td><td className="p-3 whitespace-nowrap">{currency(requestAmount(row))}</td><td className="p-3"><Badge tone={STATUS[row.status]}>{human(row.status)}</Badge></td><td className="p-3 text-xs">{row.responsibleRole ?? row.approverName ?? 'Completed'}</td><td className="p-3"><Button size="table" variant="secondary" onClick={() => select(row.id)}>View request</Button></td></tr>)}{!table.rows.length && <tr><td colSpan={6} className="p-5 text-text-secondary">No requests match this fiscal year or filter.</td></tr>}</tbody></table></div><Pagination {...table.paginationProps} /></Card>
-      {selected && <RequestDetail key={selected.id} request={selected} data={data} onEdit={setEditing} onChanged={refresh} />}
-      <Card title="Project funds" bodyClassName="space-y-4 p-4"><p className="text-sm text-text-secondary">A planned procurement amount does not reserve budget. Unused amounts remain unclassified until an approved financial closeout.</p>{data.projects.map(project => <details key={project.id} className="rounded border border-border-muted p-3"><summary className="cursor-pointer text-sm font-medium">{project.projectTitle} · FY {project.fiscalYear}</summary><div className="mt-4 space-y-3"><Position position={project.financials} title="Financial position" /><p className="text-sm">Approved available for transfer: {currency(project.approvedTransferable)}</p></div></details>)}{!data.projects.length && <p className="text-sm text-text-secondary">No final approved procurement projects are available for this year.</p>}</Card>
+      <Card title="Budget requests" icon={ArrowLeftRight} bodyClassName="p-4"><TableToolbar {...table.toolbarProps} searchPlaceholder="Search request, reason or authority…" /><div className="mt-3 overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr>{['Request', 'Action', 'Amount', 'Status', 'Responsible officer', ''].map(label => <th key={label} className="p-3 font-medium text-text-secondary">{label}</th>)}</tr></thead><tbody>{table.pageRows.map(row => <tr key={row.id} className="border-t border-border-muted"><td className="p-3">#{row.id}<span className="block text-xs text-text-secondary">FY {row.fiscalYear}</span></td><td className="p-3">{KINDS[row.kind] ?? YEAR_END_KINDS[row.kind]}</td><td className="p-3 whitespace-nowrap">{currency(requestAmount(row))}</td><td className="p-3"><Badge tone={STATUS[row.status]}>{human(row.status)}</Badge></td><td className="p-3 text-xs">{row.responsibleRole ?? row.approverName ?? 'Completed'}</td><td className="p-3"><Button size="table" variant="secondary" onClick={() => select(row.id)}>View request</Button></td></tr>)}{!table.rows.length && <tr><td colSpan={6} className="p-5 text-text-secondary">No requests match this fiscal year or filter.</td></tr>}</tbody></table></div><Pagination {...table.paginationProps} /></Card>
+      {selected && <RequestDetail key={selected.id} request={selected} data={data} onEdit={(row) => {
+        if (YEAR_END_KINDS[row.kind]) navigate(`/budget/year-end?year=${row.fiscalYear}&draft=${row.id}`)
+        else setEditing(row)
+      }} onChanged={refresh} />}
+      <Card title="Project funds" bodyClassName="space-y-4 p-4"><p className="text-sm text-text-secondary">A planned procurement amount does not reserve budget. Unused amounts remain unclassified until an approved financial closeout.</p>{data.projects.map(project => <details key={project.id} className="rounded border border-border-muted p-3"><summary className="cursor-pointer text-sm font-medium">{project.projectTitle} · FY {project.fiscalYear}</summary><div className="mt-4 space-y-3"><Position position={project.financials} title="Financial position" /><p className="text-sm">Approved available for allocation transfer: {currency(project.approvedTransferable)}</p>{project.appropriationId && <Link className="text-sm text-navy underline" to={`/budget/year-end?year=${project.fiscalYear}&line=${project.appropriationId}&project=${project.id}`}>Review project budget and procurement balances</Link>}</div></details>)}{!data.projects.length && <p className="text-sm text-text-secondary">No final approved procurement projects are available for this year.</p>}</Card>
     </>}
   </DashboardPage>
 }

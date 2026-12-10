@@ -21,6 +21,7 @@ import { useTableControls } from '../../components/ui/useTableControls'
 import { BidEvaluationModal, TwgAssessmentModal, CommitteeActionModal, PostQualificationModal } from './EvaluationForms'
 import ProcurementTimeline from './ProcurementTimeline'
 import QuotationEvidence from './QuotationEvidence'
+import AwardCriteriaPractice from './AwardCriteriaPractice'
 
 const peso = (value) => value == null ? 'Sealed' : `₱${Number(value).toLocaleString('en-PH', { minimumFractionDigits: 2 })}`
 const score = (value) => value == null ? '—' : Number(value).toFixed(2)
@@ -97,7 +98,9 @@ export default function EvaluationWorkspace() {
     </DashboardPage>
   }
   return <DashboardPage>
-    <PageHeader title={canTwg && !canEvaluate ? 'Technical Working Group (TWG) Evaluation' : 'Evaluation Workspace'} subtitle="Technical assessment, Bids and Awards Committee (BAC) review, financial ranking, final supplier verification (post-qualification) and award recommendation." />
+    <PageHeader title={canTwg && !canEvaluate ? 'Technical Working Group (TWG) Evaluation' : 'Evaluation Workspace'} subtitle="Technical assessment, Bids and Awards Committee (BAC) review, financial ranking, final supplier verification (post-qualification) and award recommendation."
+      actions={(canEvaluate || canChair) && <Button variant="secondary" onClick={() => setModal({ type: 'awardPractice' })}>Practice MEARB / MARB</Button>} />
+    {modal?.type === 'awardPractice' && <AwardCriteriaPractice onClose={() => setModal(null)} />}
     {actionError && <p role="alert" className="rounded border border-danger/20 bg-danger/10 px-4 py-3 text-sm text-danger">{actionError}</p>}
     {message && <p role="status" className="rounded border border-success/20 bg-success/10 px-4 py-3 text-sm text-success">{message}</p>}
     <Card bodyClassName="p-4">
@@ -160,6 +163,10 @@ export default function EvaluationWorkspace() {
             <td className="whitespace-nowrap px-4 py-3 text-sm">{peso(bid.totalBidPrice)}</td>
             <td className="px-4 py-3"><Badge tone={bid.status === 'awarded' ? 'success' : /failed|disqual/i.test(bid.status) ? 'danger' : 'info'}>{bid.status}</Badge></td>
             <td className="px-4 py-3 whitespace-nowrap"><div className="flex w-max items-center gap-2">
+              {(bid.envelopes ?? []).map((file) => <Button key={file.id} size="table" variant="secondary"
+                onClick={() => downloadDocument(file.id, file.filename).catch(() => setActionError('Could not download the bid envelope.'))}>
+                {file.docType === 'technicalBidEnvelope' ? 'Technical envelope' : 'Financial envelope'}
+              </Button>)}
               {evaluationOpen && canTwg && own?.status !== 'submitted' && <Button size="table" variant="secondary" disabled={!twg?.declaration?.noConflictDeclared} title={twg?.declaration?.noConflictDeclared ? undefined : 'Record your conflict-of-interest declaration above first'} onClick={() => setModal({ type: 'twg', bid, assessment: own })}>{own ? 'Continue TWG draft' : 'TWG assessment'}</Button>}
               {evaluationOpen && canEvaluate && !own && !evaluatedByMe && <Button size="table" variant="secondary" disabled={administration?.declaration?.noConflictDeclared === false || (twg?.required !== false && !submitted) || (consulting && bidData?.evaluationPlan?.status !== 'approved')} title={twg?.required !== false && !submitted ? 'Available after the TWG submits its technical assessment' : undefined} onClick={() => setModal({ type: 'evaluate', bid })}>{consulting ? 'Evaluate Quality and Price' : 'Evaluate compliance'}</Button>}
               {(canChair || canEvaluate) && selected.status === 'evaluated' && bid.status === 'technicalPassed' && <Button size="table" variant="secondary" title="Final supplier verification (post-qualification): check the lowest responsive bidder's documents and capability" onClick={() => setModal({ type: 'postQualification', bid })}>Verify supplier</Button>}

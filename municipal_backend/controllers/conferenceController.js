@@ -1,23 +1,26 @@
 import { LiveConferenceSession, ConferenceAttendance } from "../models/liveConferenceModel.js";
 import { Rfq } from "../models/biddingModel.js";
+import { ProcurementMode } from "../models/procurementModeModel.js";
 import { Vendor } from "../models/vendorModel.js";
 import { User } from "../models/userModel.js";
 import { notifyUsers, NOTIFICATION_EVENTS } from "../services/notifier.js";
 import { withAuditTransaction } from "../services/auditLog.js";
 import { actorAudit, workflowError } from "../services/workflowSupport.js";
-import { conferenceSchedule, conferenceDisplayDate } from "../services/conferenceSchedulePolicy.js";
+import { conferenceSchedule, conferenceDisplayDate, requiresConferenceRecording, recordingRetentionDate } from "../services/conferenceSchedulePolicy.js";
 import { ensureProcurementAttempt } from "../services/procurementGovernance.js";
 import { Op } from "sequelize";
 
 const includes = {
   include: [
-    { model: Rfq, as: "rfq" },
+    { model: Rfq, as: "rfq", include: [{ model: ProcurementMode, as: "mode", attributes: ["key"] }] },
     { model: ConferenceAttendance, as: "attendance" },
     { model: User, as: "scheduledBy", attributes: ["id", "name"] },
   ],
 };
 
-const serialize = (session) => ({
+const canInspectRecording = (req) => ["bidding.publish", "bidding.evaluate", "audit.viewAll"].some((grant) => req.permissions?.has(grant));
+
+const serialize = (session, req) => ({
   id: session.id,
   title: session.title,
   purpose: session.purpose,
@@ -28,6 +31,8 @@ const serialize = (session) => ({
   minutes: session.minutes,
   startedAt: session.startedAt,
   endedAt: session.endedAt,
+  recordingRequired: requiresConferenceRecording(session.rfq),
+  ...(canInspectRecording(req) ? { recordingEvidence: session.recordingEvidence } : {}),
   rfqId: session.rfqId,
   referenceNo: session.rfq?.referenceNo ?? null,
   scheduledByName: session.scheduledBy?.name ?? null,
@@ -42,7 +47,7 @@ const serialize = (session) => ({
 
 export const listSessions = async (req, res) => {
   const sessions = await LiveConferenceSession.findAll({ ...includes, order: [["scheduledAt", "DESC"]] });
-  res.json(sessions.map(serialize));
+  res.json(sessions.map((session) => serialize(session, req)));
 };
 
 export const scheduleSession = async (req, res) => {
@@ -97,7 +102,7 @@ export const scheduleSession = async (req, res) => {
     }
   );
 
-  res.status(201).json(serialize(await LiveConferenceSession.findByPk(session.id, includes)));
+  res.status(201).json(serialize(await LiveConferenceSession.findByPk(session.id, includes), req));
 };
 
 // Attendance is captured against the procurement record so it can be produced
@@ -130,7 +135,7 @@ export const recordAttendance = async (req, res) => {
 };
 
 export const updateSession = async (req, res) => {
-  const { status, minutes } = req.body;
+  const { status, minutes, recordingStarted, recordingReference } = req.body;
   const session = await LiveConferenceSession.findByPk(req.params.id, includes);
   if (!session) return res.status(404).json({ message: "Conference not found." });
 
@@ -142,8 +147,6 @@ export const updateSession = async (req, res) => {
       return res.status(400).json({ message: "Unknown status." });
     }
     changes.status = status;
-    if (status === "inProgress" && !session.startedAt) changes.startedAt = new Date();
-    if (status === "completed") changes.endedAt = new Date();
   }
 
   await withAuditTransaction(async (transaction, audit) => {
@@ -153,9 +156,30 @@ export const updateSession = async (req, res) => {
     if (status && status !== session.status && !transitions[session.status].includes(status)) throw workflowError(`A ${session.status} conference cannot move directly to ${status}.`);
     if (status === "inProgress" && new Date(conferenceDisplayDate(session)) > new Date()) throw workflowError("The approved conference time has not yet been reached.");
     if (status === "inProgress" && ["failed", "cancelled", "awarded"].includes(session.rfq?.status)) throw workflowError("This procurement is no longer open for a conference.");
-    const beforeState = { status: session.status, minutes: session.minutes, startedAt: session.startedAt, endedAt: session.endedAt };
+    const now = new Date();
+    const required = requiresConferenceRecording(session.rfq);
+    if (status === "inProgress" && session.status === "scheduled") {
+      if (required && recordingStarted !== true) throw workflowError("Confirm that the conference recording has started before starting this session.", 400);
+      changes.startedAt = now;
+      if (recordingStarted === true) changes.recordingEvidence = { startedAt: now, startedById: req.currentUser.id };
+    }
+    if (recordingReference !== undefined && (status !== "completed" || session.status !== "inProgress")) {
+      throw workflowError("Record the archive reference when completing the conference.", 400);
+    }
+    if (status === "completed" && session.status === "inProgress") {
+      changes.endedAt = now;
+      const reference = typeof recordingReference === "string" ? recordingReference.trim() : "";
+      if ((required || recordingReference != null) && (!reference || reference.length > 255 || /[\x00-\x1f]/.test(reference))) {
+        throw workflowError("Enter a valid archive reference for the video recording, up to 255 characters.", 400);
+      }
+      if (reference) changes.recordingEvidence = {
+        ...session.recordingEvidence, reference, archivedAt: now, archivedById: req.currentUser.id,
+        retainUntil: required ? recordingRetentionDate(now) : null,
+      };
+    }
+    const beforeState = { status: session.status, minutes: session.minutes, startedAt: session.startedAt, endedAt: session.endedAt, recordingEvidence: session.recordingEvidence };
     await session.update(changes, { transaction });
     await audit(actorAudit(req, { actionType: "conference.updated", entityRef: "rfq", entityId: session.rfqId, summary: "Conference progress or minutes recorded.", beforeState, afterState: { conferenceId: session.id, ...changes } }));
   });
-  res.json(serialize(await LiveConferenceSession.findByPk(session.id, includes)));
+  res.json(serialize(await LiveConferenceSession.findByPk(session.id, includes), req));
 };

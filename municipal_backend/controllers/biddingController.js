@@ -14,6 +14,8 @@ import { solicitationInformation, postQualificationError, validDateOnly } from "
 import { assertBacAction, assertNewAttemptAllowed, assertNoPendingFailure, ensureProcurementAttempt, snapshotAttemptOutcome, committeeSnapshot } from "../services/procurementGovernance.js";
 import { sequelize } from "../models/db.js";
 import { Rfq, Bid, BidOpeningRecord, Evaluation, PostQualification, Award } from "../models/biddingModel.js";
+import { LiveConferenceSession } from "../models/liveConferenceModel.js";
+import { requiresConferenceRecording } from "../services/conferenceSchedulePolicy.js";
 import { ProcurementMode } from "../models/procurementModeModel.js";
 import { Vendor } from "../models/vendorModel.js";
 import { Document, DOCUMENT_METADATA_ATTRIBUTES } from "../models/documentModel.js";
@@ -35,7 +37,9 @@ import {
   postingExemptionFor,
   procurementAmountError,
 } from "../services/procurementThresholds.js";
-import { checkVendorEligibility } from "../services/vendorEligibility.js";
+import { checkVendorEligibility, demoPlatinumError } from "../services/vendorEligibility.js";
+import { BID_ENVELOPE_ENTITY, TECHNICAL_ENVELOPE, FINANCIAL_ENVELOPE, bidEnvelopeKey, usesDemoBidEnvelopes,
+  sealBidEnvelope, envelopeOpeningTypes } from "../services/bidEnvelopes.js";
 import { svpQuotationsDisclosable } from "../services/svpDisclosure.js";
 import { svpRequirementsFrom, SVP_ELIGIBILITY_DUE_STAGES } from "../services/svpRequirements.js";
 import { assertRecoveryNotHeld } from "../services/procurementRecovery.js";
@@ -97,6 +101,7 @@ const serializeRfq = (rfq) => ({
   status: rfq.status,
   cancellationReason: rfq.cancellationReason,
   modeKey: rfq.mode?.key ?? null,
+  demoBidEnvelopes: usesDemoBidEnvelopes(rfq.mode?.key),
   modeName: rfq.mode?.name ?? null,
   prNumber: rfq.purchaseRequisition?.prNumber ?? null,
   publishedByName: rfq.publishedBy?.name ?? null,
@@ -578,6 +583,16 @@ export const requestBidSubmissionCode = async (req, res) => {
   if (new Date() >= new Date(rfq.closingDate)) {
     return res.status(409).json({ message: "The deadline for submission has passed (IRR Sec. 54.6)." });
   }
+  if (process.env.NODE_ENV !== "production" && process.env.BUDGETPRO_DEMO_BID_ENVELOPES === "true") {
+    const mode = await ProcurementMode.findByPk(rfq.procurementModeId, { attributes: ["key"] });
+    if (usesDemoBidEnvelopes(mode?.key)) {
+      const vendor = await Vendor.findOne({ where: { userId: req.currentUser.id } });
+      if (vendor?.registrationStatus !== "verified") throw workflowError("Your registration must be verified before you can bid.", 403);
+      const issue = demoPlatinumError(vendor);
+      if (issue) throw workflowError(issue, 403);
+      bidEnvelopeKey();
+    }
+  }
 
   const issued = await issueOtp({
     user: req.currentUser,
@@ -639,6 +654,8 @@ export const verifyBidSubmissionCode = async (req, res) => {
   });
 };
 
+const ownershipDeclarationModes = new Set(["competitiveBidding", "limitedSourceBidding", "competitiveDialogue", "unsolicitedOffer"]);
+
 export const submitBid = async (req, res) => {
   const {
     totalBidPrice,
@@ -657,8 +674,24 @@ export const submitBid = async (req, res) => {
   const offerFile = req.files?.technicalOffer?.[0];
   const eligibilityFile = req.files?.eligibilityEvidence?.[0];
   const signedBidFile = req.files?.signedBidDocument?.[0];
-  if (signedBidFile) {
-    const contentError = validateFileContent(signedBidFile);
+  const ownershipFile = req.files?.beneficialOwnershipDeclaration?.[0];
+  const technicalEnvelope = req.files?.technicalEnvelope?.[0];
+  const financialEnvelope = req.files?.financialEnvelope?.[0];
+  const demoEnvelopes = usesDemoBidEnvelopes(mode.key);
+  if (!demoEnvelopes && (technicalEnvelope || financialEnvelope)) throw workflowError("Digital envelopes are available only on the local competitive bidding demo.", 400);
+  let envelopeKey;
+  if (demoEnvelopes) {
+    if (!technicalEnvelope || !financialEnvelope) throw workflowError("Attach both the Technical and Financial envelopes in the same submission.", 400);
+    if (signedBidFile) throw workflowError("Place the signed bid forms in the appropriate envelope.", 400);
+    for (const file of [technicalEnvelope, financialEnvelope]) {
+      if (file.mimetype !== "application/pdf" || validateFileContent(file)) throw workflowError("Upload each envelope as a valid PDF.", 400);
+    }
+    if (checksumOf(technicalEnvelope.buffer) === checksumOf(financialEnvelope.buffer)) throw workflowError("The two envelopes must contain different PDFs.", 400);
+    envelopeKey = bidEnvelopeKey();
+  }
+  if (ownershipFile && !ownershipDeclarationModes.has(mode.key)) return res.status(400).json({ message: "Beneficial ownership declarations are collected on the procurement modes covered by IRR §82." });
+  for (const file of [signedBidFile, ownershipFile].filter(Boolean)) {
+    const contentError = validateFileContent(file);
     if (contentError) return res.status(400).json({ message: contentError });
   }
   if (!isSmallValue && (offerFile || eligibilityFile)) return res.status(400).json({ message: "SVP quotation files cannot be attached to this procurement mode." });
@@ -692,6 +725,10 @@ export const submitBid = async (req, res) => {
   const eligibility = checkVendorEligibility(vendor);
   if (!eligibility.eligible) {
     return res.status(403).json({ message: eligibility.reason });
+  }
+  if (demoEnvelopes) {
+    const issue = demoPlatinumError(vendor);
+    if (issue) throw workflowError(issue, 403);
   }
 
   if (await Bid.findOne({ where: { rfqId: rfq.id, vendorId: vendor.id, status: { [Op.ne]: "withdrawn" } } })) {
@@ -747,6 +784,14 @@ export const submitBid = async (req, res) => {
     throw workflowError("Bid submissions are closed. Review the current approved procurement schedule.");
   }
   if (price > Number(rfq.abc)) throw workflowError("The bid exceeds the current approved budget.", 400);
+  if (demoEnvelopes) {
+    const currentVendor = await Vendor.findByPk(vendor.id, { transaction, lock: transaction.LOCK.UPDATE });
+    if (!currentVendor || currentVendor.userId !== req.currentUser.id || currentVendor.registrationStatus !== "verified") {
+      throw workflowError("Your registration must still be verified to submit a bid.", 403);
+    }
+    const issue = demoPlatinumError(currentVendor);
+    if (issue) throw workflowError(issue, 403);
+  }
   if (await Bid.findOne({ where: { rfqId: rfq.id, vendorId: vendor.id, status: { [Op.ne]: "withdrawn" } }, transaction })) {
     throw workflowError("You have already submitted a bid for this opportunity.");
   }
@@ -775,8 +820,25 @@ export const submitBid = async (req, res) => {
   }, { transaction });
 
   const evidence = [];
+  if (demoEnvelopes) {
+    for (const [file, docType, filename, label] of [
+      [technicalEnvelope, TECHNICAL_ENVELOPE, "technical-envelope.pdf", "Technical and eligibility envelope"],
+      [financialEnvelope, FINANCIAL_ENVELOPE, "financial-envelope.pdf", "Financial envelope"],
+    ]) {
+      const fields = { entityId: created.id, docType, checksum: checksumOf(file.buffer) };
+      const row = await Document.create({ ...fields,
+        entityRef: BID_ENVELOPE_ENTITY, filename, label, mimeType: "application/pdf", sizeBytes: file.size,
+        content: sealBidEnvelope(file.buffer, fields, envelopeKey), uploadedById: req.currentUser.id, uploadedAt: submittedAt,
+      }, { transaction });
+      evidence.push({ documentId: row.id, docType, checksum: row.checksum, submittedAt });
+    }
+  }
   {
-    for (const [file, docType] of [[signedBidFile, "signedBidDocument"], ...(isSmallValue ? [[offerFile, "svpTechnicalOffer"], [eligibilityFile, "svpEligibilityEvidence"]] : [])]) {
+    for (const [file, docType, label] of [
+      [signedBidFile, "signedBidDocument", "Signed bid document"],
+      [ownershipFile, "beneficialOwnershipDeclaration", "Beneficial ownership declaration"],
+      ...(isSmallValue ? [[offerFile, "svpTechnicalOffer", "Submitted technical offer"], [eligibilityFile, "svpEligibilityEvidence", "Submitted eligibility evidence"]] : []),
+    ]) {
       if (!file) continue;
       const document = await Document.create({
         filename: safeFilename(file.originalname),
@@ -787,7 +849,7 @@ export const submitBid = async (req, res) => {
         entityRef: "bid",
         entityId: created.id,
         docType,
-        label: docType === "signedBidDocument" ? "Signed bid document" : docType === "svpTechnicalOffer" ? "Submitted technical offer" : "Submitted eligibility evidence",
+        label,
         uploadedById: req.currentUser.id,
         uploadedAt: submittedAt,
       }, { transaction });
@@ -836,7 +898,7 @@ export const submitBid = async (req, res) => {
       status: "submitted",
       vendorId: vendor.id,
       businessName: vendor.businessName,
-      totalBidPrice: price,
+      ...(demoEnvelopes ? { demoEnvelopes: true } : { totalBidPrice: price }),
       abc: Number(rfq.abc),
       ...(securityRequired ? { bidSecurityForm: form, bidSecurityAmount: requiredAmount } : {}),
       evidence,
@@ -848,14 +910,46 @@ export const submitBid = async (req, res) => {
   return created;
   });
 
+  await notifyUsers([req.currentUser.id], {
+    type: NOTIFICATION_EVENTS.BID_RECEIVED,
+    title: `${isSmallValue ? "Quotation" : "Bid"} received: ${rfq.referenceNo}`,
+    body: demoEnvelopes ? `Both demo envelopes were received. Receipt DEMO-BID-${bid.id}.` : "Your submission was recorded. You can review it in Opportunities.",
+    link: "/supplier/opportunities", refEntity: "bid", refId: bid.id, severity: "success",
+  });
+
   res.status(201).json({
     id: bid.id,
     status: bid.status,
     submittedAt: bid.submittedAt,
+    ...(demoEnvelopes ? { demoEnvelopes: true, receipt: `DEMO-BID-${bid.id}` } : {}),
     ...(securityRequired
       ? { bidSecurity: { form, amount: requiredAmount, percentOfAbc: BID_SECURITY_RATES[form] ?? 0 } }
       : {}),
   });
+};
+
+export const listMyBidEnvelopes = async (req, res) => {
+  const vendor = await Vendor.findOne({ where: { userId: req.currentUser.id }, attributes: ["id"] });
+  if (!vendor) return res.json([]);
+  const bids = await Bid.findAll({
+    where: { vendorId: vendor.id }, attributes: ["id", "rfqId", "status", "submittedAt"],
+    include: [{ model: Rfq, as: "rfq", required: true, attributes: ["referenceNo", "title"] }],
+    order: [["submittedAt", "DESC"], ["id", "DESC"]],
+  });
+  if (!bids.length) return res.json([]);
+  const envelopes = await Document.findAll({
+    where: { entityRef: BID_ENVELOPE_ENTITY, entityId: { [Op.in]: bids.map((bid) => bid.id) } },
+    attributes: ["id", "entityId", "docType", "filename", "label", "checksum"], order: [["id", "ASC"]],
+  });
+  const byBid = new Map();
+  for (const file of envelopes) {
+    if (!byBid.has(file.entityId)) byBid.set(file.entityId, []);
+    byBid.get(file.entityId).push(file);
+  }
+  res.json(bids.filter((bid) => byBid.has(bid.id)).map((bid) => ({
+    id: bid.id, rfqId: bid.rfqId, referenceNo: bid.rfq.referenceNo, title: bid.rfq.title,
+    receipt: `DEMO-BID-${bid.id}`, submittedAt: bid.submittedAt, status: bid.status, envelopes: byBid.get(bid.id),
+  })));
 };
 
 export const listMyQuotations = async (req, res) => {
@@ -938,6 +1032,12 @@ export const openBids = async (req, res) => {
     if (new Date() <= new Date(rfq.closingDate) || new Date() < new Date(rfq.openingDate)) throw workflowError("The official submission deadline and bid opening time must be reached before opening bids.");
 
     if (rfq.status !== "closed") throw workflowError("The procurement status changed. Reload before opening bids.");
+    if (requiresConferenceRecording(rfq)) {
+      const conference = await LiveConferenceSession.findOne({
+        where: { rfqId: rfq.id, purpose: "opening", status: "inProgress" }, transaction,
+      });
+      if (!conference?.recordingEvidence?.startedAt) throw workflowError("Start the bid-opening conference and confirm that video recording is underway before opening these bids.");
+    }
     // Assign the anonymous labels used throughout blind evaluation (7.9).
     for (const [index, bid] of bids.entries()) {
       await bid.update(
@@ -1084,7 +1184,7 @@ export const listBidsForRfq = async (req, res) => {
   if (!rfq) return res.status(404).json({ message: "RFQ/ITB not found." });
 
   const isSmallValue = rfq.mode?.key === "smallValueProcurement";
-  const opening = isSmallValue ? await BidOpeningRecord.findOne({
+  const opening = isSmallValue || ["opened", "evaluated", "awarded"].includes(rfq.status) ? await BidOpeningRecord.findOne({
     where: { rfqId: rfq.id }, attributes: ["id", "openedAt"],
   }) : null;
   const quotationOpened = isSmallValue && svpQuotationsDisclosable(rfq, opening);
@@ -1101,8 +1201,14 @@ export const listBidsForRfq = async (req, res) => {
     order: [["blindLabel", "ASC"]],
   });
   const evidence = !blind && bids.length ? await Document.findAll({
-    where: { entityRef: "bid", entityId: { [Op.in]: bids.map((bid) => bid.id) }, docType: { [Op.in]: ["svpTechnicalOffer", "svpEligibilityEvidence", "signedBidDocument"] } },
+    where: { entityRef: "bid", entityId: { [Op.in]: bids.map((bid) => bid.id) }, docType: { [Op.in]: ["svpTechnicalOffer", "svpEligibilityEvidence", "signedBidDocument", "beneficialOwnershipDeclaration"] } },
     attributes: DOCUMENT_METADATA_ATTRIBUTES,
+  }) : [];
+  const accessByBid = new Map(bids.map((bid) => [bid.id, envelopeOpeningTypes(bid, rfq, Boolean(opening), req.permissions)]));
+  const readableBids = bids.filter((bid) => accessByBid.get(bid.id).length).map((bid) => bid.id);
+  const envelopes = readableBids.length ? await Document.findAll({
+    where: { entityRef: BID_ENVELOPE_ENTITY, entityId: { [Op.in]: readableBids } },
+    attributes: ["id", "entityId", "docType", "filename", "label", "checksum"], order: [["id", "ASC"]],
   }) : [];
 
   res.json({
@@ -1128,24 +1234,18 @@ export const listBidsForRfq = async (req, res) => {
         includeFinancial: isSmallValue ? quotationOpened : !blind || bid.status === "technicalPassed",
         discloseQuotation: quotationOpened,
       }),
-      evidence: !blind ? evidence.filter((document) => document.entityId === bid.id).map(({ id, filename, checksum, docType, uploadedAt }) => ({ id, filename, checksum, docType, uploadedAt })) : [],
+      evidence: !blind ? evidence.filter((document) => document.entityId === bid.id &&
+        (document.docType !== "beneficialOwnershipDeclaration" || !bid.financialSealed))
+        .map(({ id, filename, checksum, docType, uploadedAt }) => ({ id, filename, checksum, docType, uploadedAt })) : [],
+      envelopes: envelopes.filter((file) => file.entityId === bid.id && accessByBid.get(bid.id).includes(file.docType)),
     })),
   });
 };
 
 // ── Two different questions, two different instruments ───────────────────────
-// Philippine competitive bidding does NOT score Goods and Infrastructure on a
-// weighted rubric. The technical component is examined **pass or fail** against
-// the eligibility and technical requirements, and among the bids that pass, the
-// **lowest calculated price** wins (RA 12009 Sec. 65 — the LCRB).
-//
-// A weighted rating belongs only to Consulting Services, where the award goes
-// to the Highest Rated Responsive Bid.
-//
-// This system applied a 0–100 averaged rubric with a hard-coded 60 pass mark to
-// everything, which meant a goods procurement could be decided on how generously
-// a member scored rather than on price — and could not produce a legally correct
-// goods award at all.
+// The official workflow currently supports LCRB for Goods and Infrastructure
+// and weighted HRRB evaluation for Consulting Services. MEARB and MARB practice
+// exercises do not modify an official bid or award.
 export const usesRatedEvaluation = (category) => category === "consulting";
 
 // The minimum rating a consulting proposal must reach to be responsive. The
@@ -1157,7 +1257,7 @@ export const CONSULTING_PASSING_SCORE = 60;
 export { submitEvaluation, closeEvaluation } from "./evaluationController.js";
 
 export const submitPostQualification = async (req, res) => {
-  const { result, remarks, checklist } = req.body;
+  const { result, remarks, checklist, ownershipDeclarationReviewed, financialEnvelopeReviewed } = req.body;
   const bid = await Bid.findByPk(req.params.bidId, { include: [{ model: Rfq, as: "rfq" }] });
   if (!bid) return res.status(404).json({ message: "Bid not found." });
 
@@ -1182,6 +1282,23 @@ export const submitPostQualification = async (req, res) => {
     if (currentRfq.status !== "evaluated" || bid.status !== "technicalPassed") throw workflowError("The bid status changed. Reload before recording post-qualification.");
     const verificationError = postQualificationError(req.body);
     if (verificationError) throw workflowError(verificationError, 400);
+    const declaration = ownershipDeclarationModes.has(mode?.key) ? await Document.findOne({
+      where: { entityRef: "bid", entityId: bid.id, docType: "beneficialOwnershipDeclaration" },
+      attributes: ["id", "checksum"], transaction,
+    }) : null;
+    if (declaration && result === "passed" && ownershipDeclarationReviewed !== true) {
+      throw workflowError("Review the submitted beneficial ownership declaration before passing post-qualification.", 400);
+    }
+    const financialEnvelope = await Document.findOne({ where: { entityRef: BID_ENVELOPE_ENTITY, entityId: bid.id,
+      docType: FINANCIAL_ENVELOPE }, attributes: ["id", "checksum"], transaction });
+    if (financialEnvelope && result === "passed" && financialEnvelopeReviewed !== true) {
+      throw workflowError("Verify that the signed financial envelope matches the recorded price before passing post-qualification.", 400);
+    }
+    const reviewedChecklist = declaration || financialEnvelope ? {
+      ...checklist,
+      ...(declaration && { beneficialOwnership: { documentId: declaration.id, checksum: declaration.checksum, reviewed: ownershipDeclarationReviewed === true } }),
+      ...(financialEnvelope && { financialEnvelope: { documentId: financialEnvelope.id, checksum: financialEnvelope.checksum, reviewed: financialEnvelopeReviewed === true } }),
+    } : checklist;
     if (mode?.key === "smallValueProcurement" && result === "passed") {
       const evidence = await Document.findAll({ where: { entityRef: "bid", entityId: bid.id, docType: { [Op.in]: ["svpTechnicalOffer", "svpEligibilityEvidence"] } }, attributes: ["docType"], transaction });
       if (!["svpTechnicalOffer", "svpEligibilityEvidence"].every((type) => evidence.some((document) => document.docType === type))) throw workflowError("Review the submitted technical offer and eligibility evidence before recording a compliant supplier verification.");
@@ -1195,7 +1312,7 @@ export const submitPostQualification = async (req, res) => {
       {
         bidId: bid.id,
         verifiedById: req.currentUser.id,
-        checklist: checklist ?? null,
+        checklist: reviewedChecklist ?? null,
         result,
         remarks: remarks ?? null,
         verifiedAt: new Date(),
@@ -1204,7 +1321,7 @@ export const submitPostQualification = async (req, res) => {
     );
     await bid.update({ status: result === "passed" ? "postQualified" : "postDisqualified" }, { transaction });
     const attempt = await ensureProcurementAttempt(currentRfq, { transaction, actorId: req.currentUser.id });
-    await audit(actorAudit(req, { actionType: "evaluation.postQualification", entityRef: "bid", entityId: bid.id, summary: result === "passed" ? "Post-qualification passed. The BAC may recommend award." : "Post-qualification failed. Review the next ranked responsive bidder.", beforeState: { status: "technicalPassed" }, afterState: { rfqId: bid.rfqId, attemptId: attempt.id, attemptNumber: attempt.attemptNumber, vendorId: bid.vendorId, status: bid.status, result, remarks, checklist } }));
+    await audit(actorAudit(req, { actionType: "evaluation.postQualification", entityRef: "bid", entityId: bid.id, summary: result === "passed" ? "Post-qualification passed. The BAC may recommend award." : "Post-qualification failed. Review the next ranked responsive bidder.", beforeState: { status: "technicalPassed" }, afterState: { rfqId: bid.rfqId, attemptId: attempt.id, attemptNumber: attempt.attemptNumber, vendorId: bid.vendorId, status: bid.status, result, remarks, checklist: reviewedChecklist } }));
   });
 
   res.status(201).json({ bidId: bid.id, result, message: result === "passed" ? "Post-qualification passed. The BAC may now recommend award." : "Post-qualification failed. Proceed to the next ranked responsive bidder." });

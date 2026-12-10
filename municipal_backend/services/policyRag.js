@@ -459,8 +459,9 @@ export const upsertStatutoryCorpus = async ({
         !Array.isArray(existing.embeddingVector) ||
         existing.embeddingVector.length === 0);
 
-    let embeddingVector = existing?.embeddingVector ?? null;
-    let storedModel = existing?.embeddingModel ?? null;
+    const matchingEmbedding = existing?.contentHash === item.contentHash && existing.embeddingModel === embeddingModel;
+    let embeddingVector = matchingEmbedding ? existing.embeddingVector : null;
+    let storedModel = matchingEmbedding ? existing.embeddingModel : null;
 
     if (needsEmbedding) {
       const embedInput = `${item.law} | ${item.sectionRef} | ${item.title}\n${item.content}\nTopics: ${item.topicTags.join(", ")}`;
@@ -470,7 +471,7 @@ export const upsertStatutoryCorpus = async ({
         storedModel = embeddingModel;
         embedded += 1;
       }
-    } else if (!canEmbed && (!existing?.embeddingVector || existing.embeddingVector.length === 0)) {
+    } else if (!canEmbed && (!embeddingVector || embeddingVector.length === 0)) {
       skippedEmbedding += 1;
     }
 
@@ -528,13 +529,23 @@ export const upsertStatutoryCorpus = async ({
 };
 
 export const loadActivePolicyChunks = async () => {
+  const corpus = loadStatutoryCorpus();
   try {
-    const rows = await PolicyKnowledgeChunk.findAll({ where: { isActive: true } });
-    if (rows.length > 0) return rows.map((r) => r.get({ plain: true }));
+    const rows = await PolicyKnowledgeChunk.findAll({
+      where: { isActive: true },
+      attributes: ["chunkKey", "contentHash", "embeddingModel", "embeddingVector"],
+    });
+    const model = (process.env.GEMINI_EMBEDDING_MODEL || DEFAULT_EMBEDDING_MODEL).trim();
+    const index = new Map(rows.map((row) => [row.chunkKey, row]));
+    return corpus.map((chunk) => {
+      const row = index.get(chunk.chunkKey);
+      if (row?.contentHash !== chunk.contentHash || row.embeddingModel !== model) return chunk;
+      return { ...chunk, embeddingVector: row.embeddingVector, embeddingModel: row.embeddingModel };
+    });
   } catch {
     // Graceful fallback if migration/seed hasn't run yet
+    return corpus;
   }
-  return loadStatutoryCorpus();
 };
 
 const countChunksByLaw = (list = []) => {
@@ -549,28 +560,14 @@ const countChunksByLaw = (list = []) => {
 };
 
 export const getPolicyIndexStats = async () => {
-  try {
-    const rows = await PolicyKnowledgeChunk.findAll({
-      where: { isActive: true },
-      attributes: ["id", "law", "embeddingModel", "embeddingVector"],
-    });
-    const sourceList = rows.length > 0 ? rows : loadStatutoryCorpus();
-    const embeddedChunks = rows.filter(
-      (r) => Array.isArray(r.embeddingVector) && r.embeddingVector.length > 0
-    ).length;
-    return {
-      indexedChunks: sourceList.length,
-      embeddedChunks,
-      byLaw: countChunksByLaw(sourceList),
-      fromDatabase: rows.length > 0,
-    };
-  } catch {
-    const corpus = loadStatutoryCorpus();
-    return {
-      indexedChunks: corpus.length,
-      embeddedChunks: 0,
-      byLaw: countChunksByLaw(corpus),
-      fromDatabase: false,
-    };
-  }
+  const chunks = await loadActivePolicyChunks();
+  const embeddedChunks = chunks.filter(
+    (row) => Array.isArray(row.embeddingVector) && row.embeddingVector.length > 0
+  ).length;
+  return {
+    indexedChunks: chunks.length,
+    embeddedChunks,
+    byLaw: countChunksByLaw(chunks),
+    fromDatabase: embeddedChunks > 0,
+  };
 };

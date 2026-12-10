@@ -1,10 +1,11 @@
 import { useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
-import { Link, useNavigate } from 'react-router-dom'
-import { Globe, ArrowLeft, ArrowRight, AlertCircle, MailWarning } from 'lucide-react'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
+import { ArrowRight, AlertCircle, MailWarning } from 'lucide-react'
 import { useAuth } from '../context/useAuth'
 import { landingRouteForRole } from '../config/roleLanding'
+import { canReadRecordPage, deliveryRecordPath } from '../config/recordAccess'
 import { loginSchema } from '../config/validation'
 import AuthLayout from '../layouts/AuthLayout'
 import FormField from '../components/ui/FormField'
@@ -13,6 +14,8 @@ import MfaChallenge from './MfaChallenge'
 export default function Login() {
   const { login, setUser, authNotice } = useAuth()
   const navigate = useNavigate()
+  const { state } = useLocation()
+  const destination = (user) => (canReadRecordPage('/deliveries', user.permissions) && deliveryRecordPath(state?.deliveryId)) || landingRouteForRole(user.role)
   const [serverError, setServerError] = useState('')
 
   // A bidder who has not yet activated needs different advice from someone who
@@ -59,7 +62,7 @@ export default function Login() {
         setChallenge(user)
         return
       }
-      navigate(landingRouteForRole(user.role), { replace: true })
+      navigate(destination(user), { replace: true })
     } catch (err) {
       setNeedsActivation(err.response?.data?.status === 'pendingActivation')
       setServerError(err.response?.status >= 500
@@ -77,21 +80,14 @@ export default function Login() {
         onCancel={() => setChallenge(null)}
         onVerified={(user) => {
           setUser(user)
-          navigate(landingRouteForRole(user.role), { replace: true })
+          navigate(destination(user), { replace: true })
         }}
       />
     )
   }
 
   return (
-    <AuthLayout title="Log in" subtitle="Use the account issued to you. There is no public sign-up.">
-      <Link
-        to="/"
-        className="mb-5 inline-flex min-h-11 items-center gap-1.5 rounded-full px-2 text-[12.5px] font-medium text-text-secondary transition-colors hover:bg-sidebar hover:text-navy focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:outline-none"
-      >
-        <ArrowLeft size={15} aria-hidden="true" />
-        Back to public records
-      </Link>
+    <AuthLayout plain title="Log in" subtitle="Use the email and password for your municipal or bidder account.">
       {logoutWarning && (
         <p
           role="status"
@@ -115,32 +111,34 @@ export default function Login() {
         </p>
       )}
 
-      <form onSubmit={handleSubmit(onSubmit)} noValidate className="flex flex-col gap-4">
+      <form
+        onSubmit={handleSubmit(onSubmit)}
+        noValidate
+        className="flex flex-col gap-5 dark:[&_input]:bg-canvas dark:[&_input[aria-invalid=false]:not(:focus)]:border-text-faint/60"
+      >
         <FormField
           label="Email"
           type="email"
-          autoComplete="email"
+          autoComplete="username"
           error={errors.email?.message}
           registration={register('email')}
         />
 
-        <div>
-          <FormField
-            label="Password"
-            type="password"
-            autoComplete="current-password"
-            error={errors.password?.message}
-            registration={register('password')}
-          />
-          <div className="mt-1.5 text-right">
+        <FormField
+          label="Password"
+          type="password"
+          autoComplete="current-password"
+          error={errors.password?.message}
+          registration={register('password')}
+          labelAction={(
             <Link
               to="/forgot-password"
-              className="text-[11.5px] font-medium text-text-secondary transition-colors hover:text-navy hover:underline"
+              className="-mt-1 mb-1 inline-flex min-h-6 items-center rounded-sm text-xs font-semibold text-text-secondary transition-colors hover:text-navy hover:underline"
             >
               Forgot password?
             </Link>
-          </div>
-        </div>
+          )}
+        />
 
         {serverError && (
           <p
@@ -163,31 +161,12 @@ export default function Login() {
         <button
           type="submit"
           disabled={isSubmitting}
-          className="mt-1 flex w-full items-center justify-center gap-2 rounded-md bg-accent px-4 py-2.5 text-[13px] font-medium text-accent-fg transition-opacity hover:opacity-90 disabled:opacity-60"
+          className="mt-1 flex min-h-12 w-full items-center justify-center gap-2.5 rounded-xl bg-accent px-4 py-2.5 text-sm font-semibold text-accent-fg shadow-sm transition-colors hover:bg-accent/90 disabled:opacity-60"
         >
           {isSubmitting ? 'Logging in…' : 'Log in'}
-          {!isSubmitting && <ArrowRight size={15} />}
+          {!isSubmitting && <ArrowRight size={16} aria-hidden="true" />}
         </button>
       </form>
-
-      {/* The way back out — and nothing else.
-          There is deliberately no route to bidder accreditation from this page.
-          Sign-in is for people who already hold an account, and an accreditation
-          link sitting under the password field reads as "register here", which
-          is precisely what this system does not do: a bidder submits their
-          requirements on the public portal, the BAC Secretariat verifies them,
-          and Admin/IT issues the account. Offering it as a sign-in alternative
-          misrepresents all three of those steps. */}
-      <div className="mt-8 border-t border-border-muted pt-5 text-center">
-        <Link
-          to="/"
-          className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-text-secondary transition-colors hover:text-navy"
-        >
-          <Globe size={14} />
-          Browse public procurement records
-        </Link>
-        <p className="mt-1 text-[11.5px] text-text-faint">Open to everyone — no account needed.</p>
-      </div>
     </AuthLayout>
   )
 }

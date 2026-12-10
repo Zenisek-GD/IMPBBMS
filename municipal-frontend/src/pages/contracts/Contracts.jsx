@@ -1,5 +1,6 @@
 import OptionalWorkflowInput from '../../components/ui/OptionalWorkflowInput'
 import { useEffect, useState } from 'react'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { FileSignature, Plus, Truck, PenLine, Send, GitBranch, ShieldCheck, TriangleAlert } from 'lucide-react'
 import * as contractsApi from '../../api/contracts'
 import { CONTRACT_STATUS_LABELS, CONTRACT_STATUS_TONES } from '../../api/contracts'
@@ -198,42 +199,72 @@ function PerformanceSecurityModal({ contract, onClose, onPosted }) {
 }
 
 function DeliveryModal({ contract, onClose, onReported }) {
+  const navigate = useNavigate()
   const [description, setDescription] = useState('')
   const [deliveredAt, setDeliveredAt] = useState('')
+  const [deliveryReference, setDeliveryReference] = useState('')
+  const [classification, setClassification] = useState('goods')
+  const [isPartial, setIsPartial] = useState(false)
+  const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
+  const fulfillmentType = contract.category === 'consulting' ? 'services' : contract.category === 'infrastructure' ? 'works' : classification
+  const services = fulfillmentType === 'services'
 
   return (
-    <Modal title={`Report delivery — ${contract.contractNo}`} onClose={onClose}>
+    <Modal title={`Report ${services ? 'service completion' : 'delivery'} — ${contract.contractNo}`} onClose={() => !saving && onClose()}>
       <p className="mb-3 text-[13px] text-text-secondary">
-        The General Services Office inspects and accepts before an invoice can be raised.
+        The Supply Office reviews this report before the supplier can submit an invoice. Attach supporting documents on the tracking page.
       </p>
-      <label className="mb-3 block text-sm">Delivery date (if known)<OptionalWorkflowInput type="date" value={deliveredAt} onChange={event => setDeliveredAt(event.target.value)} className="mt-1 w-full rounded border border-border-muted bg-surface p-2" /></label>
+      {contract.category !== 'infrastructure' && contract.category !== 'consulting' && (
+        <label className="mb-3 block text-sm">Transaction type
+          <select value={classification} onChange={(event) => setClassification(event.target.value)} className="mt-1 w-full rounded border border-border-muted bg-surface p-2">
+            <option value="goods">Goods delivery</option>
+            <option value="services">Service completion</option>
+          </select>
+        </label>
+      )}
+      <label className="mb-3 block text-sm">{services ? 'Completion reference' : 'Delivery receipt reference'} (if available)
+        <input value={deliveryReference} onChange={(event) => setDeliveryReference(event.target.value)} maxLength={120} className="mt-1 w-full rounded border border-border-muted bg-surface p-2" />
+      </label>
+      <label className="mb-3 block text-sm">{services ? 'Completion date' : 'Delivery date'} (if known)<OptionalWorkflowInput type="date" value={deliveredAt} onChange={event => setDeliveredAt(event.target.value)} className="mt-1 w-full rounded border border-border-muted bg-surface p-2" /></label>
+      <label className="mb-3 flex items-center gap-2 text-sm">
+        <input type="checkbox" checked={isPartial} onChange={(event) => setIsPartial(event.target.checked)} />
+        {services ? 'Partial completion or service milestone' : 'Partial delivery'}
+      </label>
       <OptionalWorkflowInput as="textarea"
         rows={3}
         value={description}
         onChange={(event) => setDescription(event.target.value)}
-        placeholder="What was delivered, and where?"
+        placeholder={services ? 'Describe the services or milestone completed' : 'Describe the items and quantities actually delivered'}
         className="w-full rounded border border-border-muted px-4 py-2 text-sm text-navy focus:border-navy focus:outline-none"
       />
       {error && <p className="mt-2 text-xs text-danger">{error}</p>}
       <div className="mt-4 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-        <Button className="w-full sm:w-auto" variant="secondary" onClick={onClose}>
+        <Button className="w-full sm:w-auto" variant="secondary" onClick={onClose} disabled={saving}>
           CANCEL
         </Button>
         <button
           type="button"
+          disabled={saving}
           onClick={async () => {
+            setSaving(true)
+            setError('')
             try {
-              await contractsApi.reportDelivery(contract.id, { description, deliveredAt: deliveredAt || null })
+              const result = await contractsApi.reportDelivery(contract.id, {
+                description, deliveredAt: deliveredAt || null, fulfillmentType, deliveryReference, isPartial,
+              })
               onReported()
               onClose()
+              if (result.id) navigate(`/deliveries?delivery=${result.id}`)
             } catch (err) {
               setError(err.response?.data?.message ?? 'Could not report the delivery.')
+            } finally {
+              setSaving(false)
             }
           }}
           className="min-h-11 w-full rounded-sm bg-accent px-4 py-2 text-center text-[11px] font-medium tracking-[0.03em] text-accent-fg sm:w-auto"
         >
-          REPORT DELIVERY
+          {saving ? 'Recording…' : services ? 'Report completion' : 'Report delivery'}
         </button>
       </div>
     </Modal>
@@ -464,6 +495,8 @@ function WarrantySecurityModal({ contract, onClose, onPosted }) {
 
 export default function Contracts() {
   const { fiscalYear } = useActionQueue()
+  const [params] = useSearchParams()
+  const linkedContract = /^[1-9]\d*$/.test(params.get('contract') || '') ? params.get('contract') : null
   const permissions = usePermissions()
   const [drafting, setDrafting] = useState(false)
   const [editingDraft, setEditingDraft] = useState(null)
@@ -493,7 +526,7 @@ export default function Contracts() {
   // a filter of its own rather than something a reader has to spot by scanning
   // two badges down a column.
   const table = useServerTable(contractsApi.fetchContracts, {
-    baseParams: { fiscalYear },
+    baseParams: linkedContract ? { contractId: linkedContract } : { fiscalYear },
     urlKey: 'contracts',
     filters: [
       {
@@ -518,7 +551,7 @@ export default function Contracts() {
 
   return (
     <DashboardPage>
-      <WorkspaceFiscalYear />
+      {!linkedContract && <WorkspaceFiscalYear />}
       <PageHeader
         title="Contracts"
         subtitle="Drafted from an issued award; active once both parties have signed."
@@ -538,12 +571,14 @@ export default function Contracts() {
       )}
 
       <Card title="Contracts" icon={FileSignature} bodyClassName="">
-        <div className="border-b border-border-muted p-4">
+        {linkedContract ? <div className="border-b border-border-muted p-4">
+          <Link to="/contracts" className="text-sm font-medium text-accent hover:underline">View all contracts</Link>
+        </div> : <div className="border-b border-border-muted p-4">
           <TableToolbar
             {...table.toolbarProps}
             searchPlaceholder="Search contract, award (NOA), project or supplier…"
           />
-        </div>
+        </div>}
         {table.loading ? (
           <p className="px-4 py-8 text-center text-[13px] text-text-faint">Loading contracts…</p>
         ) : table.failed ? (
@@ -559,7 +594,7 @@ export default function Contracts() {
           </div>
         ) : table.rows.length === 0 ? (
           <p className="px-4 py-8 text-center text-[13px] text-text-faint">
-            {table.totalBeforeFilters === 0
+            {linkedContract ? 'This contract is unavailable to your account.' : table.totalBeforeFilters === 0
               ? 'No contracts yet.'
               : 'No contracts match your search or filters.'}
           </p>
@@ -648,14 +683,26 @@ export default function Contracts() {
                         {permissions.has('contract.sign') && contract.status === 'active' && !contract.noticeToProceedAt && (
                           <Button size="table" icon={Send} onClick={() => setIssuingNotice(contract)}>Issue notice to proceed</Button>
                         )}
-                        {isSupplier && contract.status === 'active' && contract.noticeToProceedAt && (
+                        {(isSupplier || permissions.has('delivery.report')) && contract.status === 'active' && contract.noticeToProceedAt && (
                           <Button
                             size="table"
                             icon={Truck}
                             onClick={() => setDelivering(contract)}
                           >
-                            Report delivery
+                            {contract.category === 'consulting' ? 'Report completion' : 'Report delivery'}
                           </Button>
+                        )}
+                        {contract.deliveries?.length > 0 && permissions.hasAny('delivery.report', 'contract.view', 'audit.viewAll', 'delivery.submitInvoice') && (
+                          <details className="rounded-md border border-border-muted px-2.5 py-1.5 text-xs text-navy">
+                            <summary className="cursor-pointer">Track deliveries ({contract.deliveries.length})</summary>
+                            <ul className="mt-1.5 flex flex-col gap-1">
+                              {contract.deliveries.map((delivery) => (
+                                <li key={delivery.id}><Link className="text-accent hover:underline" to={`/deliveries?delivery=${delivery.id}`}>
+                                  {delivery.deliveryReference || `Record #${delivery.id}`} · {delivery.status}
+                                </Link></li>
+                              ))}
+                            </ul>
+                          </details>
                         )}
 
                         {/* Sec. 71 — only against a contract in force, and only

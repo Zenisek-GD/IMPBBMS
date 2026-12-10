@@ -5,7 +5,7 @@ import path from "node:path";
 import express from "express";
 import puppeteer from "puppeteer-core";
 
-test("security settings and fixed session expiry in a real browser", { timeout: 180_000 }, async (t) => {
+test("security settings and inactivity logout in a real browser", { timeout: 180_000 }, async (t) => {
   const executablePath = [
     process.env.CHROME_PATH,
     "C:/Program Files/Google/Chrome/Application/chrome.exe",
@@ -42,8 +42,9 @@ test("security settings and fixed session expiry in a real browser", { timeout: 
   let authenticated = true;
   let forceExpired = false;
   // Keep expiry warnings out of policy-edit dialogs; expiry is tested below
-  // with its own deliberately short fixed deadline.
+  // with its own deliberately short idle deadline.
   let deadline = Date.now() + 600_000;
+  let activityWrites = 0;
   let policyWrites = 0;
   let sessionPolicyWrites = 0;
   let sessionDurationMinutes = 30;
@@ -54,8 +55,7 @@ test("security settings and fixed session expiry in a real browser", { timeout: 
   const user = () => ({
     id: 1, name: "Browser Test Admin", email: "admin@example.test", role: currentRole,
     roleName: currentRole, permissions: currentPermissions, themePreference: "light",
-    // The current browser keeps its issued 30-minute deadline even after the
-    // administrator changes the policy for future sign-ins.
+    // The current browser keeps its original timeout limit.
     loginSessionExpiresAt: deadline, sessionDurationMinutes: 30,
     twoFactorTrustedUntil: deadline, serverTime: Date.now(), mfaVerified: true, mfaEnrollmentRequired: false,
   });
@@ -71,12 +71,18 @@ test("security settings and fixed session expiry in a real browser", { timeout: 
     if (request.method() === "OPTIONS") return request.respond({ status: 204, headers });
     let status = 200;
     let data = {};
-    if (url.pathname === "/api/auth/me") {
+    if (["/api/auth/me", "/api/auth/activity"].includes(url.pathname)) {
       if (forceExpired || Date.now() >= deadline) {
         status = 401;
-        data = { code: "SESSION_EXPIRED", message: "Your session has expired after 30 minutes. Please log in again." };
+        data = { code: "SESSION_EXPIRED", message: "Your session expired after 30 minutes of inactivity. Please log in again." };
       } else if (!authenticated) { status = 401; data = { message: "Not authenticated." }; }
-      else data = user();
+      else {
+        if (url.pathname.endsWith("/activity")) {
+          activityWrites++;
+          deadline = Date.now() + 30 * 60_000;
+        }
+        data = user();
+      }
     } else if (url.pathname === "/api/security/authentication") {
       if (request.method() === "PATCH") {
         const body = JSON.parse(request.postData());
@@ -209,16 +215,34 @@ test("security settings and fixed session expiry in a real browser", { timeout: 
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await page.waitForFunction(() => location.pathname === "/login");
   try {
-    await page.waitForFunction(() => document.body.innerText.includes("Your session has expired after 30 minutes"), { timeout: 5000 });
+    await page.waitForFunction(() => document.body.innerText.includes("Your session expired after 30 minutes of inactivity"), { timeout: 5000 });
   } catch (error) {
     t.diagnostic(JSON.stringify({ errors, page: await page.evaluate(() => ({ url: location.href, visibility: document.documentElement.style.visibility, html: document.body.innerHTML.slice(0, 2500) })) }));
     throw error;
   }
 
-  // A short fixture deadline proves the UI uses the supplied fixed deadline,
-  // rather than inactivity or a hardcoded 30-minute client timer.
   forceExpired = false;
   authenticated = true;
+  deadline = Date.now() + 5000;
+  await page.goto(origin + "/admin/security-settings", { waitUntil: "networkidle0" });
+  await page.waitForSelector('#session-warning');
+  let activityBefore = activityWrites;
+  await click("Continue working");
+  await page.waitForSelector('#session-warning', { hidden: true });
+  assert.equal(activityWrites, activityBefore + 1);
+
+  deadline = Date.now() + 5000;
+  await page.goto(origin + "/admin/security-settings", { waitUntil: "networkidle0" });
+  await page.waitForSelector('#session-warning');
+  await page.evaluate(() => document.querySelector('#session-warning button[aria-label="Close"]').click());
+  activityBefore = activityWrites;
+  const renewal = page.waitForResponse((response) => response.url().endsWith('/api/auth/activity') && response.status() === 200);
+  await page.keyboard.press('a');
+  await renewal;
+  assert.equal(activityWrites, activityBefore + 1);
+  assert.ok(deadline > Date.now() + 25 * 60_000);
+
+  // Passive status checks and synthetic events do not postpone logout.
   deadline = Date.now() + 5000;
   await page.goto(origin + "/admin/security-settings", { waitUntil: "networkidle0" });
   await page.waitForSelector('[role="switch"]');
@@ -229,7 +253,7 @@ test("security settings and fixed session expiry in a real browser", { timeout: 
     }, 50);
   });
   await page.waitForFunction(() => location.pathname === "/login", { timeout: 10_000 });
-  assert.match(await page.evaluate(() => document.body.innerText), /Your session has expired after 30 minutes/);
+  await page.waitForFunction(() => document.body.innerText.includes("Your session expired after 30 minutes of inactivity"), { timeout: 5000 });
   await page.evaluate(() => { clearInterval(window.activityTimer); history.back(); });
   await page.waitForFunction(() => location.pathname === "/login");
   assert.equal(await page.$('[role="switch"]'), null);

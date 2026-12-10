@@ -11,6 +11,7 @@ import {
   cancelRfq,
   submitBid,
   listMyQuotations,
+  listMyBidEnvelopes,
   submitSvpEligibilityEvidence,
   requestBidSubmissionCode,
   verifyBidSubmissionCode,
@@ -27,7 +28,7 @@ import {
   listAwards,
 } from "../controllers/biddingController.js";
 import { requirePermission, requireAnyPermission } from "../middleware/permissionMiddleware.js";
-import { upload, describeUploadError } from "../services/documentStore.js";
+import { upload, documentUpload, describeUploadError } from "../services/documentStore.js";
 import { rateLimit } from "../middleware/rateLimitMiddleware.js";
 
 const router = express.Router();
@@ -82,13 +83,18 @@ router.post(
   requirePermission("bidding.submitBid"),
   verifyBidSubmissionCode
 );
-const receiveQuotationEvidence = (req, res, next) => upload.fields([
+const receiveBidFiles = documentUpload({ files: 3 }).fields([
   { name: "technicalOffer", maxCount: 1 },
   { name: "eligibilityEvidence", maxCount: 1 },
   { name: "signedBidDocument", maxCount: 1 },
-])(req, res, (error) => error ? res.status(400).json({ message: describeUploadError(error) }) : next());
-router.post("/rfqs/:id/bids", requirePermission("bidding.submitBid"), rateLimit({ bucket: "upload", max: 60 }), receiveQuotationEvidence, submitBid);
+  { name: "beneficialOwnershipDeclaration", maxCount: 1 },
+  { name: "technicalEnvelope", maxCount: 1 },
+  { name: "financialEnvelope", maxCount: 1 },
+]);
+router.post("/rfqs/:id/bids", requirePermission("bidding.submitBid"), rateLimit({ bucket: "upload", max: 60 }),
+  (req, res, next) => receiveBidFiles(req, res, (error) => error ? res.status(400).json({ message: describeUploadError(error) }) : next()), submitBid);
 router.get("/my-quotations", requirePermission("bidding.submitBid"), listMyQuotations);
+router.get("/my-bid-envelopes", requirePermission("bidding.submitBid"), listMyBidEnvelopes);
 const receiveEligibilityEvidence = (req, res, next) => upload.single("file")(req, res, (error) => error ? res.status(400).json({ message: describeUploadError(error) }) : next());
 router.post("/bids/:bidId/eligibility-evidence", requirePermission("bidding.submitBid"), rateLimit({ bucket: "upload", max: 60 }), receiveEligibilityEvidence, submitSvpEligibilityEvidence);
 router.post("/rfqs/:id/open", requirePermission("bidding.publish"), openBids);

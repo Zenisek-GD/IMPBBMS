@@ -14,7 +14,7 @@ import TableToolbar from '../../components/ui/TableToolbar'
 import SortableTh, { Th } from '../../components/ui/SortableTh'
 import EmptyState from '../../components/ui/EmptyState'
 import { useTableControls } from '../../components/ui/useTableControls'
-import { downloadDocument } from '../../api/documents'
+import { downloadDocument, MAX_UPLOAD_MB } from '../../api/documents'
 
 const peso = (value) => `₱${Number(value).toLocaleString('en-PH', { minimumFractionDigits: 2 })}`
 
@@ -40,12 +40,15 @@ function SolicitationDetails({ rfq }) {
 // should not be enough to commit a company to a tender, and the code proves whoever
 // is at the keyboard can also read the company's official mailbox.
 // ─────────────────────────────────────────────────────────────────────────────
-function BidModal({ rfq, onClose, onSubmitted }) {
+function BidModal({ rfq, profile, onClose, onSubmitted }) {
   const [step, setStep] = useState('price')
   const [price, setPrice] = useState('')
   const [technicalOffer, setTechnicalOffer] = useState(null)
   const [eligibilityEvidence, setEligibilityEvidence] = useState(null)
   const [signedBidDocument, setSignedBidDocument] = useState(null)
+  const [ownershipDeclaration, setOwnershipDeclaration] = useState(null)
+  const [technicalEnvelope, setTechnicalEnvelope] = useState(null)
+  const [financialEnvelope, setFinancialEnvelope] = useState(null)
   const [challenge, setChallenge] = useState(null)
   const [code, setCode] = useState('')
   const [codeError, setCodeError] = useState('')
@@ -53,6 +56,10 @@ function BidModal({ rfq, onClose, onSubmitted }) {
   const [saving, setSaving] = useState(false)
   const [resending, setResending] = useState(false)
   const isSmallValue = rfq.modeKey === 'smallValueProcurement'
+  const demo = rfq.demoBidEnvelopes === true
+  const manilaToday = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Manila' }).format(new Date())
+  const platinumReady = profile?.philgepsMembership === 'platinum' && profile.philgepsRegistrationNo && profile.philgepsExpiry >= manilaToday
+  const acceptsOwnershipDeclaration = ['competitiveBidding', 'limitedSourceBidding', 'competitiveDialogue', 'unsolicitedOffer'].includes(rfq.modeKey)
 
   const overAbc = price !== '' && Number(price) > Number(rfq.abc)
 
@@ -92,14 +99,16 @@ function BidModal({ rfq, onClose, onSubmitted }) {
     setCodeError('')
     try {
       const verified = await biddingApi.verifyBidCode(rfq.id, challenge.reference, submitted)
-      await biddingApi.submitBid(rfq.id, {
+      const result = await biddingApi.submitBid(rfq.id, {
         totalBidPrice: Number(price),
         reference: verified.reference,
         ticket: verified.ticket,
         ...(signedBidDocument ? { signedBidDocument } : {}),
+        ...(demo ? { technicalEnvelope, financialEnvelope } : {}),
+        ...(ownershipDeclaration ? { beneficialOwnershipDeclaration: ownershipDeclaration } : {}),
         ...(isSmallValue ? { technicalOffer, ...(eligibilityEvidence ? { eligibilityEvidence } : {}) } : {}),
       })
-      onSubmitted()
+      onSubmitted(result)
       onClose()
     } catch (err) {
       setCode('')
@@ -123,6 +132,7 @@ function BidModal({ rfq, onClose, onSubmitted }) {
             {rfq.referenceNo} · ABC {peso(rfq.abc)}
           </p>
         </div>
+        {demo && <p className="mb-4 text-sm text-text-secondary">Demo submission · Both envelopes will be filed together in BUDGETPRO.</p>}
 
         <p className="mb-4 flex items-start gap-2 rounded-md border border-border-muted px-3 py-2.5 text-[12.5px] leading-relaxed text-text-secondary">
           <Mail size={14} className="mt-0.5 shrink-0" />
@@ -191,7 +201,8 @@ function BidModal({ rfq, onClose, onSubmitted }) {
         <p className="text-xs text-text-secondary">
           {isSmallValue
             ? 'Your quotation and price will be available to the committee after the recorded opening. Attach the offer you are making for these exact RFQ terms.'
-            : <>Your price is sealed on submission and stays hidden from evaluators until the technical component is rated &ldquo;passed&rdquo; (IRR Sec. 58). A bid above the ABC is rated failed.</>}
+            : demo ? 'Demo submission. The BAC can open your technical envelope at bid opening. The financial envelope stays sealed unless the technical bid passes.'
+              : <>Your price is sealed on submission and stays hidden from evaluators until the technical component is rated &ldquo;passed&rdquo; (IRR Sec. 58). A bid above the ABC is rated failed.</>}
         </p>
       </div>
 
@@ -219,8 +230,25 @@ function BidModal({ rfq, onClose, onSubmitted }) {
 
       <div className="mt-3 space-y-2 text-xs text-text-secondary">
         <SolicitationDetails rfq={rfq} />
-        {!isSmallValue && <label className="block font-medium">Signed bid document (optional supporting file)<input type="file" accept=".pdf,.png,.jpg,.jpeg" onChange={(event) => setSignedBidDocument(event.target.files?.[0] ?? null)} className="mt-1 block w-full text-xs" /></label>}
+        {!isSmallValue && !demo && <label className="block font-medium">Signed bid document (optional supporting file)<input type="file" accept=".pdf,.png,.jpg,.jpeg" onChange={(event) => setSignedBidDocument(event.target.files?.[0] ?? null)} className="mt-1 block w-full text-xs" /></label>}
+        {acceptsOwnershipDeclaration && <label className="block font-medium">Beneficial ownership declaration for applicable entities
+          <input type="file" accept=".pdf,.png,.jpg,.jpeg" onChange={(event) => setOwnershipDeclaration(event.target.files?.[0] ?? null)} className="mt-1 block w-full text-xs" />
+          <span className="mt-1 block text-text-secondary">Attach the declaration as private bid evidence for BAC review.</span>
+        </label>}
       </div>
+      {demo && <fieldset className="mt-4 space-y-3 rounded border border-border-muted p-3">
+        <legend className="px-1 text-sm font-semibold text-navy">Two sealed envelopes</legend>
+        {!platinumReady && <p role="status" className="text-sm text-warning">Ask the BAC to record your current PhilGEPS Platinum certificate before submitting a demo bid.</p>}
+        <p className="text-xs text-text-secondary">Upload one PDF per envelope, up to {MAX_UPLOAD_MB} MB each. Use fictional documents for the capstone demo.</p>
+        <label className="block text-sm font-medium">Envelope 1 · Technical and eligibility documents
+          <span className="mt-1 block text-xs font-normal text-text-secondary">Include the documents in the solicitation checklist, such as the Platinum certificate, technical offer and bid security where required.</span>
+          <input type="file" accept=".pdf,application/pdf" onChange={(event) => setTechnicalEnvelope(event.target.files?.[0] ?? null)} className="mt-1 block w-full text-xs" />
+        </label>
+        <label className="block text-sm font-medium">Envelope 2 · Financial proposal
+          <span className="mt-1 block text-xs font-normal text-text-secondary">Include the signed bid form and price schedules. Enter the same total above.</span>
+          <input type="file" accept=".pdf,application/pdf" onChange={(event) => setFinancialEnvelope(event.target.files?.[0] ?? null)} className="mt-1 block w-full text-xs" />
+        </label>
+      </fieldset>}
       {isSmallValue && <div className="mt-4 space-y-3 rounded border border-border-muted p-3">
         <div><p className="text-xs font-semibold text-navy">RFQ technical specifications and terms</p><p className="mt-1 whitespace-pre-wrap text-xs leading-relaxed text-text-secondary">{rfq.svpTechnicalSpecifications}</p></div>
         <label className="block text-xs font-medium text-text-secondary">Signed quotation and technical offer (PDF, PNG or JPEG)
@@ -249,7 +277,9 @@ function BidModal({ rfq, onClose, onSubmitted }) {
         </Button>
         <button
           type="button"
-          disabled={saving || !price || Number(price) <= 0 || overAbc || (isSmallValue && (!technicalOffer || (rfq.svpEligibilityDueStage === 'offer' && !eligibilityEvidence)))}
+          disabled={saving || !price || Number(price) <= 0 || overAbc ||
+            (isSmallValue && (!technicalOffer || (rfq.svpEligibilityDueStage === 'offer' && !eligibilityEvidence))) ||
+            (demo && (!platinumReady || !technicalEnvelope || !financialEnvelope))}
           onClick={requestCode}
           className="flex h-11 w-full items-center justify-center gap-2 rounded-md bg-accent px-4 text-[12px] font-medium text-accent-fg disabled:opacity-60 sm:w-auto"
         >
@@ -288,6 +318,7 @@ function EligibilityEvidenceModal({ quotation, onClose, onSubmitted }) {
 export default function BidOpportunities() {
   const [rfqs, setRfqs] = useState([])
   const [myQuotations, setMyQuotations] = useState([])
+  const [myBidEnvelopes, setMyBidEnvelopes] = useState([])
   const [profile, setProfile] = useState(null)
   const [bidding, setBidding] = useState(null)
   const [detailsFor, setDetailsFor] = useState(null)
@@ -307,6 +338,9 @@ export default function BidOpportunities() {
         setMyQuotations(quotationData)
       })
       .catch(() => {})
+    biddingApi.fetchMyBidEnvelopes().then((data) => {
+      if (!cancelled && Array.isArray(data)) setMyBidEnvelopes(data)
+    }).catch(() => {})
     return () => {
       cancelled = true
     }
@@ -340,6 +374,8 @@ export default function BidOpportunities() {
         title="Bid Opportunities"
         subtitle="Published RFQ/ITB you may respond to."
       />
+      {profile && <p className="text-sm text-text-secondary">Recorded PhilGEPS membership <strong className="text-navy">{profile.philgepsMembership === 'red' ? 'Red' : profile.philgepsMembership === 'platinum' ? 'Platinum' : 'Not recorded'}</strong>
+        {profile.philgepsMembership === 'platinum' && profile.philgepsExpiry && ` · Certificate expires ${profile.philgepsExpiry}`}</p>}
 
       {!verified && (
         <div className="flex items-start gap-3 rounded-lg border border-warning/30 bg-warning/10 p-4">
@@ -452,6 +488,14 @@ export default function BidOpportunities() {
         <Pagination {...paginationProps} label="opportunities" />
       </Card>
 
+      {myBidEnvelopes.length > 0 && <Card title="My demo bid receipts" bodyClassName="divide-y divide-border-muted">
+        {myBidEnvelopes.map((bid) => <div key={bid.id} className="space-y-2 p-4">
+          <p className="text-sm font-semibold text-navy">{bid.referenceNo} · {bid.title}</p>
+          <p className="text-xs text-text-secondary">{bid.receipt} · {new Date(bid.submittedAt).toLocaleString('en-PH', { timeZone: 'Asia/Manila' })} PHT · {bid.status}</p>
+          <div className="flex flex-wrap gap-3">{bid.envelopes.map((file) => <button key={file.id} type="button" className="text-sm text-accent underline"
+            onClick={() => downloadDocument(file.id, file.filename).catch(() => setNotice('Could not download the submitted envelope.'))}>{file.label}</button>)}</div>
+        </div>)}
+      </Card>}
       {myQuotations.length > 0 && <Card title="My submitted quotations" bodyClassName="">
         <div className="divide-y divide-border-muted">{myQuotations.map((quotation) => {
           const hasEligibility = quotation.evidence.some((document) => document.docType === 'svpEligibilityEvidence')
@@ -471,9 +515,10 @@ export default function BidOpportunities() {
       {bidding && (
         <BidModal
           rfq={bidding}
+          profile={profile}
           onClose={() => setBidding(null)}
-          onSubmitted={() => {
-            setNotice(`${bidding.modeKey === 'smallValueProcurement' ? 'Quotation' : 'Sealed bid'} submitted for ${bidding.referenceNo}.`)
+          onSubmitted={(result) => {
+            setNotice(result?.receipt ? `Both demo envelopes received. Receipt ${result.receipt}.` : `${bidding.modeKey === 'smallValueProcurement' ? 'Quotation' : 'Sealed bid'} submitted for ${bidding.referenceNo}.`)
             refresh()
           }}
         />

@@ -363,7 +363,8 @@ export const detectReversionFeasibilityRisks = ({
     if (!isPastYear && slackDays > REVERSION_MEDIUM_BUFFER_DAYS) continue;
 
     const expenseClass = entry.appropriation?.expenseClass ?? null;
-    const revertsAtYearEnd = expenseClass !== "capitalOutlay";
+    const restricted = Boolean(entry.appropriation?.fund && entry.appropriation.fund !== "generalFund");
+    const revertsAtYearEnd = !restricted && expenseClass !== "capitalOutlay" && entry.appropriation?.type !== "continuing";
     const alreadyObligated =
       Boolean(latestPr?.fundsReservedAt) || (latestPr ? obligatedPrIds.has(Number(latestPr.id)) : false);
     const severity =
@@ -375,13 +376,15 @@ export const detectReversionFeasibilityRisks = ({
     const departmentCode = entry.implementingUnit?.code ?? "UNASSIGNED";
     const departmentName = entry.implementingUnit?.name ?? "Unassigned Office";
 
-    const summary = isPastYear
+    const summary = restricted
+      ? `${entry.projectTitle} (${stageLabel}) needs year-end review under the applicable funding terms. Preserve valid commitments and fund restrictions.`
+      : isPastYear
       ? revertsAtYearEnd
-        ? `${entry.projectTitle} (${stageLabel}) remained unawarded after FY ${fiscalYear} closed; unobligated balances lapsed/reverted to the General Fund under LGC Sec. 322.`
+        ? `${entry.projectTitle} (${stageLabel}) remained unawarded after FY ${fiscalYear} closed. Reconcile valid commitments and check the recorded year-end reversion under LGC Sec. 322.`
         : `${entry.projectTitle} (${stageLabel}) remained unawarded after FY ${fiscalYear} closed; Capital Outlay carries forward only as a continuing appropriation.`
       : revertsAtYearEnd
         ? alreadyObligated
-          ? `${entry.projectTitle} (${stageLabel}) has an active obligation but requires ~${estimatedRemainingDays} statutory days with only ${daysToYearEnd} day(s) left in FY ${fiscalYear}; confirm contract execution before year-end to avoid obligation cancellation and reversion.`
+          ? `${entry.projectTitle} (${stageLabel}) has an active obligation and needs about ${estimatedRemainingDays} statutory days with ${daysToYearEnd} day(s) left in FY ${fiscalYear}. Review execution and preserve valid unpaid obligations.`
           : `${entry.projectTitle} (${stageLabel}) requires ~${estimatedRemainingDays} statutory days with only ${daysToYearEnd} day(s) left in FY ${fiscalYear}; unobligated funds revert to the General Fund at year-end.`
         : `${entry.projectTitle} (${stageLabel}) requires ~${estimatedRemainingDays} statutory days with ${daysToYearEnd} day(s) left in FY ${fiscalYear}; Capital Outlay remains a continuing appropriation but faces execution rollover delay.`;
 
@@ -414,7 +417,8 @@ export const detectReversionFeasibilityRisks = ({
     if (appropriated <= 0) continue;
 
     const expenseClass = line.expenseClass ?? "mooe";
-    const revertsAtYearEnd = expenseClass !== "capitalOutlay";
+    const restricted = Boolean(line.fund && line.fund !== "generalFund");
+    const revertsAtYearEnd = !restricted && expenseClass !== "capitalOutlay" && line.type !== "continuing";
     const unprogrammed = Math.max(0, num(line.unprogrammed));
     const unobligated = Math.max(0, num(line.unobligated));
 
@@ -436,14 +440,14 @@ export const detectReversionFeasibilityRisks = ({
         unprogrammedAmount: unprogrammed,
         unobligatedAmount: unobligated,
         expenseClass,
-        revertsAtYearEnd: true,
+        revertsAtYearEnd,
         alreadyObligated: false,
         stageLabel: "Unobligated enacted PS appropriation",
         daysToYearEnd,
         estimatedRemainingDays: 15,
         slackDays: daysToYearEnd - 15,
         ruleRef: "LGC Sec. 322",
-        summary: isPastYear
+        summary: restricted ? `${line.title} needs documented year-end review under its funding restrictions.` : isPastYear
           ? `${line.title} (${line.ordinanceNo}) ended FY ${fiscalYear} with ₱${unobligated.toLocaleString("en-PH")} unobligated Personal Services funds subject to year-end reversion.`
           : `${line.title} (${line.ordinanceNo}) has ₱${unobligated.toLocaleString("en-PH")} in unobligated Personal Services funds with only ${daysToYearEnd} day(s) left in FY ${fiscalYear}; unobligated PS balances revert to the General Fund on Dec 31.`,
       });
@@ -491,7 +495,7 @@ export const detectReversionFeasibilityRisks = ({
       estimatedRemainingDays,
       slackDays,
       ruleRef: "LGC Sec. 322 / RA 12009 IRR Sec. 7.7.5",
-      summary: isPastYear
+      summary: restricted ? `${line.title} needs documented year-end review under its funding restrictions.` : isPastYear
         ? `${line.departmentName} appropriation "${line.title}" (${line.ordinanceNo}) left ₱${unprogrammed.toLocaleString("en-PH")} unprogrammed after FY ${fiscalYear} closed${revertsAtYearEnd ? " — MOOE reverts to the General Fund." : " — Capital Outlay rolls over as continuing appropriation."}`
         : revertsAtYearEnd
           ? `${line.departmentName} has ₱${unprogrammed.toLocaleString("en-PH")} unprogrammed in enacted MOOE "${line.title}" (${line.ordinanceNo}) with only ${daysToYearEnd} day(s) left in FY ${fiscalYear} (needs ~${estimatedRemainingDays} statutory days). Unobligated MOOE reverts to the General Fund on Dec 31.`
@@ -901,8 +905,8 @@ export const detectOperationalRisks = ({
       referenceNo: rfq?.referenceNo ?? `RFQ-#${protest.rfqId}`,
       stage: protest.stage,
       overdue,
-      ruleRef: "RA 12009 IRR Sec. 83–84",
-      summary: `${stageLabel} is pending on ${rfq?.referenceNo ?? `RFQ #${protest.rfqId}`}${overdue ? " and has passed its 7-day statutory resolution deadline" : ""}. Under IRR Sec. 84, no contract award may proceed until resolved.`,
+      ruleRef: protest.stage === "protest" ? "RA 12009 IRR Sec. 86" : "RA 12009 IRR Sec. 83.1",
+      summary: `${stageLabel} is pending on ${rfq?.referenceNo ?? `RFQ #${protest.rfqId}`}${overdue ? " and has passed its 7-day statutory resolution deadline" : ""}. Resolve the pending challenge before award.`,
     });
   }
 
@@ -986,8 +990,8 @@ export const detectOperationalRisks = ({
       referenceNo: rfq.referenceNo,
       title: rfq.title,
       abc: num(rfq.abc),
-      ruleRef: "RA 12009 IRR Sec. 7.6",
-      summary: `Early Procurement Activity ${rfq.referenceNo} (${rfq.title}) is in "${rfq.status}" stage. Under IRR Sec. 7.6, evaluation and post-qualification may proceed, but NO Notice of Award may be issued until the Appropriation Ordinance is enacted.`,
+      ruleRef: "RA 12009 IRR Sec. 12.4",
+      summary: `Early Procurement Activity ${rfq.referenceNo} (${rfq.title}) is in the "${rfq.status}" stage. Before award, verify that funding is approved and effective and that the Head of the Procuring Entity approved the Final APP.`,
     });
   }
 
@@ -1282,7 +1286,7 @@ export const evaluateStudyRiskIndicators = ({
         evidenceSummary: `Max lead time: ${maxLeadDays || "flagged qualitatively"} days; days remaining in FY: ${daysToYearEnd ?? "N/A"}.`,
         summary: `${ref} (${p.title}) indicates extended delivery lead time${maxLeadDays ? ` (up to ${maxLeadDays} calendar days)` : ""}${exceedsYearEnd ? `, exceeding the ${daysToYearEnd} day(s) remaining in the fiscal year` : ""}. Plan early procurement (EPA) or phased schedules.`,
         suggestedAction:
-          "Initiate Early Procurement Activities (IRR Sec. 7.6), adjust PPMP target quarters, or verify supplier stock availability.",
+          "Consider Early Procurement Activities under IRR Sec. 12, adjust PPMP target quarters, or verify supplier stock availability.",
         extra: { maxLeadDays: maxLeadDays || null },
       }
     );
@@ -1457,6 +1461,7 @@ export const computeDssRiskSignals = ({
   protests = [],
   marketScopings = null,
   marketScopingPolicy = DEFAULT_MARKET_SCOPING_POLICY,
+  supplyFindings = [],
   lgu = {},
   now = new Date(),
 }) => {
@@ -1477,7 +1482,7 @@ export const computeDssRiskSignals = ({
   });
   const splittingRisks = detectProcurementSplittingRisks({ prs, lgu });
   const biddingRisks = detectPostOpeningBiddingRisks({ rfqs, bids, awards, bidCounts });
-  const operationalRisks = detectOperationalRisks({ prs, rfqs, protests, contracts, now });
+  const operationalRisks = [...detectOperationalRisks({ prs, rfqs, protests, contracts, now }), ...supplyFindings];
   const marketScopingRisks = Array.isArray(marketScopings)
     ? detectMarketScopingRisks({
         fiscalYear,

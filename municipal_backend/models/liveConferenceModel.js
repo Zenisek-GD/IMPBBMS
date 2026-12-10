@@ -29,6 +29,7 @@ export const LiveConferenceSession = sequelize.define("LiveConferenceSession", {
   minutes: { type: DataTypes.TEXT, allowNull: true },
   startedAt: { type: DataTypes.DATE, allowNull: true },
   endedAt: { type: DataTypes.DATE, allowNull: true },
+  recordingEvidence: { type: DataTypes.JSON, allowNull: true },
 });
 
 LiveConferenceSession.belongsTo(Rfq, { as: "rfq", foreignKey: "rfqId" });

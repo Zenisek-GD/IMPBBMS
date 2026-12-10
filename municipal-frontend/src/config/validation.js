@@ -93,12 +93,13 @@ export const counterSubmissionSchema = z
     isForeignBidder: z.boolean(),
     isVatRegistered: z.boolean(),
     taxClassification: z.enum(['goods', 'services']),
+    philgepsMembership: z.enum(['', 'red', 'platinum']).optional(),
     philgepsRegistrationNo: z
       .string()
       .trim()
       .min(1, 'PhilGEPS registration number is required (IRR Sec. 52.1)')
       .max(60, 'That registration number is too long'),
-    philgepsExpiry: z.string().min(1, 'PhilGEPS expiry date is required'),
+    philgepsExpiry: z.string().optional(),
     contactPerson: z
       .string()
       .trim()
@@ -120,6 +121,9 @@ export const counterSubmissionSchema = z
       errorMap: () => ({ message: 'Confirm that you received these documents' }),
     }),
     announcementId: z.string().optional().or(z.literal('')),
+  })
+  .refine((data) => data.philgepsMembership !== 'platinum' || Boolean(data.philgepsExpiry), {
+    message: 'Enter the Platinum certificate expiry date.', path: ['philgepsExpiry'],
   })
   .refine((data) => data.contactEmail.toLowerCase() === data.confirmEmail.toLowerCase(), {
     message: 'The email addresses do not match.',

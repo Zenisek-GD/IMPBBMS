@@ -32,6 +32,7 @@ import {
   MAX_AGENT_TOOL_HOPS,
 } from "../services/geminiDssService.js";
 import { executeAiTool, AI_TOOL_DECLARATIONS } from "../services/aiToolsRegistry.js";
+import { checkPrebidTiming } from "../services/dssStatutoryChecks.js";
 
 after(async () => {
   try {
@@ -39,6 +40,162 @@ after(async () => {
   } catch {
     /* ignore if connection was never opened */
   }
+});
+
+test("pre-bid compliance uses both Manila calendar-day gaps and leaves missing evidence unverified", () => {
+  const schedule = {
+    referenceAt: "2026-11-02T16:00:00Z",
+    conferenceAt: "2026-11-10T01:00:00Z",
+    deadlineAt: "2026-11-22T01:00:00Z",
+  };
+  assert.deepEqual(checkPrebidTiming(schedule), {
+    daysAfterReference: 7, daysBeforeDeadline: 12, tooEarly: false, tooLate: false, compliant: true,
+  });
+  assert.equal(checkPrebidTiming({ ...schedule, referenceAt: null }).compliant, null);
+  assert.equal(checkPrebidTiming({ ...schedule, referenceAt: "2026-11-04" }).tooEarly, true);
+  assert.equal(checkPrebidTiming({ ...schedule, deadlineAt: "2026-11-21" }).tooLate, true);
+});
+
+test("both advisory routes calculate focused answers from verified rules and budget totals without Gemini", async () => {
+  const deps = {
+    env: { GEMINI_ENABLED: "false" },
+    loadChunks: async () => loadStatutoryCorpus(),
+    saveLog: async () => null,
+    writeAudit: async () => null,
+  };
+  const overview = {
+    fiscalYear: 2026,
+    headline: { totalSupplierPaid: 214_501.25, totalRetention: 18_000, totalOutstandingRetention: 10_400.15 },
+  };
+  for (const ask of [answerPolicyQuestion, runAgenticAdvisoryTurn]) {
+    const legal = await ask({
+      question: "Bids are due 2026-11-21. The invitation was posted 2026-11-03. Does a 2026-11-10 pre-bid conference meet the timing requirements?",
+      deps,
+    });
+    assert.equal(legal.model, null);
+    assert.equal(legal.grounded, true);
+    assert.equal(legal.refused, false);
+    assert.equal(legal.citations[0].sectionRef, "IRR Sec. 51.2");
+    assert.match(legal.answer, /^No\..*7 calendar days after.*11 calendar days before/);
+    const budget = await ask({
+      question: "For the FY 2026 municipal budget, give supplier payments and outstanding retention.",
+      dssOverview: overview,
+      deps,
+    });
+    assert.equal(budget.model, null);
+    assert.equal(budget.grounded, true);
+    assert.match(budget.answer, /214,501\.25.*10,400\.15/);
+    assert.doesNotMatch(budget.answer, /18,000/);
+  }
+});
+
+test("live budget advice keeps unexpended money, unobligated authority, and unpaid ORS separate", async () => {
+  const overview = {
+    fiscalYear: 2026,
+    headline: {
+      totalAppropriated: 1_440_000, totalObligated: 1_275_000, totalGrossExpenses: 1_015_000,
+      totalAvailable: 100_000, totalRemaining: 425_000, totalUnobligated: 165_000, totalUnpaid: 260_000,
+    },
+    departmentFlags: [
+      {
+        name: "Municipal Engineering Office", code: "ENGR", appropriated: 1_340_000, committed: 1_275_000,
+        grossExpenses: 1_015_000, unallocated: 0, unobligated: 65_000, unexpended: 325_000, unpaidObligations: 260_000,
+      },
+      {
+        name: "Municipal Budget Office", code: "MBO", appropriated: 100_000, committed: 0,
+        grossExpenses: 0, unallocated: 100_000, unobligated: 100_000, unexpended: 100_000, unpaidObligations: 0,
+      },
+    ],
+  };
+  const deps = {
+    env: { GEMINI_ENABLED: "false" },
+    loadChunks: async () => [],
+    saveLog: async () => null,
+    writeAudit: async () => null,
+  };
+  const question = "For FY 2026 Engineering, how much is unobligated and how much is committed but unpaid? Explain why the bidding difference is not yet spendable and what should be reviewed before reuse.";
+  for (const ask of [answerPolicyQuestion, runAgenticAdvisoryTurn]) {
+    const events = [];
+    const result = await ask({ question, dssOverview: overview, deps, onEvent: (event) => events.push(event) });
+    assert.equal(result.model, null);
+    assert.equal(result.dataAware, true);
+    assert.equal(result.grounded, true);
+    assert.match(result.answer, /FY 2026, Municipal Engineering Office/);
+    assert.match(result.answer, /unobligated balance is PHP 65,000\.00/);
+    assert.match(result.answer, /Unpaid obligations total PHP 260,000\.00/);
+    assert.match(result.answer, /unexpended balance is PHP 325,000\.00/);
+    assert.match(result.answer, /package ABC minus the award.*funding restrictions.*required approvals/);
+    assert.doesNotMatch(result.answer, /165,000|425,000/);
+    if (ask === runAgenticAdvisoryTurn) {
+      assert.equal(events.find((event) => event.type === "token").data.text, result.answer);
+    }
+  }
+
+  const getAnswer = async (question, dssOverview = overview) => (
+    await answerPolicyQuestion({ question, dssOverview, deps })
+  ).answer;
+  assert.match(await getAnswer("For ENGR, what is the unallocated balance?"), /unallocated balance is PHP 0\.00/);
+  assert.match(await getAnswer("How much is unobligated across all offices in FY 2026?"), /municipality-wide, the unobligated balance is PHP 165,000\.00/);
+  assert.match(await getAnswer("What is the unobligated balance for FY 2025 Engineering?"), /Select FY 2025/);
+  assert.match(await getAnswer("For FY 2026 Tourism, how much is unobligated?"), /need one office name/);
+  assert.match(await getAnswer("What is the unobligated balance for the Engineering road project?"), /specific project/);
+  assert.match(await getAnswer("How much is unobligated for Engineering and MBO?"), /need one office name/);
+  const office = { ...overview.departmentFlags[0], unobligated: 0.15, unpaidObligations: 0, unexpended: 0.15 };
+  assert.match(await getAnswer("For Engineering, how much is unobligated?", { ...overview, departmentFlags: [office] }), /PHP 0\.15.*Unpaid obligations total PHP 0\.00/);
+  assert.match(await getAnswer("For Engineering, how much is unobligated?", { ...overview, departmentFlags: [{ ...office, unobligated: null }] }), /does not contain the balances/);
+
+  const sanitized = sanitizeDssPayloadForAi(overview);
+  assert.equal(sanitized.headline.totalUnobligated, 165_000);
+  assert.equal(sanitized.headline.totalUnexpended, 425_000);
+  assert.equal(sanitized.headline.totalUnpaidObligations, 260_000);
+  assert.equal(sanitized.headline.totalRemaining, undefined);
+  assert.equal(sanitized.departmentFlags[0].unpaidObligations, 260_000);
+});
+
+test("advisory logs and streamed results record model refusals without crediting retrieved sources", async () => {
+  const logs = [];
+  const audited = [];
+  const question = "Can you explain the statutory rules for ranking bids?";
+  assert.equal(detectProhibitedPolicyIntent(question), null);
+  assert.equal(detectProhibitedPolicyIntent("What is procurement splitting and why is it prohibited?"), null);
+  assert.equal(detectProhibitedPolicyIntent("How can I simulate a budget transfer?"), null);
+  const deps = {
+    env: { GEMINI_API_KEY: "test-key" },
+    loadChunks: async () => loadStatutoryCorpus(),
+    saveLog: async (result) => logs.push(result),
+    writeAudit: async (entry) => audited.push(entry),
+    findCached: async () => null,
+  };
+  const policy = await answerPolicyQuestion({
+    question,
+    deps: { ...deps, aiClient: { models: {
+      generateContent: async () => ({ text: JSON.stringify({
+        answer: "This request is outside my scope.", grounded: true, refused: true,
+        citations: [], practicalChecklist: ["This should be removed"],
+      }) }),
+    } } },
+  });
+  assert.equal(policy.refused, true);
+  assert.equal(policy.grounded, false);
+  assert.equal(logs[0].refused, true);
+  assert.equal(logs[0].cacheKey, null);
+  assert.equal(audited[0].afterState.refused, true);
+  assert.deepEqual(policy.practicalChecklist, []);
+
+  const events = [];
+  const agent = await runAgenticAdvisoryTurn({
+    question,
+    onEvent: (event) => events.push(event),
+    deps: { ...deps, aiClient: { models: {
+      generateContentStream: async function* () {
+        yield { text: "[REFUSED] I cannot assist with that request." };
+      },
+    } } },
+  });
+  assert.equal(agent.refused, true);
+  assert.equal(agent.grounded, false);
+  assert.deepEqual(agent.citations, []);
+  assert.equal(events.find((event) => event.type === "token").data.text, "I cannot assist with that request.");
 });
 
 // ── 1. Deterministic Reversion Feasibility & Unprogrammed Appropriations ─────
@@ -593,11 +750,11 @@ test("generateExecutiveBrief sends systemInstruction, verifies citations & numbe
                 title: "Expedite unstarted IT equipment procurement",
                 explanation: "Remaining RA 12009 statutory timeline exceeds days left in FY 2026.",
                 recommendedAction: "Convene BAC and Budget Office to review schedule or realignment.",
-                citations: ["IRR Sec. 50.3", "LGC Sec. 322", "IRR Sec. 999 (Fake)"],
+                citations: ["IRR Sec. 50.3.1", "LGC Sec. 322", "IRR Sec. 999 (Fake)"],
               },
             ],
             citations: [
-              { sectionRef: "IRR Sec. 50.3", law: "RA 12009 IRR", relevance: "Mandatory posting period" },
+              { sectionRef: "IRR Sec. 50.3.1", law: "RA 12009 IRR", relevance: "Mandatory posting period" },
               { sectionRef: "LGC Sec. 322", law: "RA 7160 (LGC)", relevance: "Year-end reversion" },
               { sectionRef: "IRR Sec. 999 (Fake)", law: "RA 12009 IRR", relevance: "Invented" },
             ],
@@ -1220,20 +1377,24 @@ test("runAgenticAdvisoryTurn executes multi-hop tool loop, streams SSE tokens, v
 
   const mockAiClient = {
     models: {
-      generateContentStream: async () => {
+      generateContentStream: async ({ contents }) => {
         modelStep += 1;
         if (modelStep === 1) {
           return (async function* () {
             yield {
-              functionCalls: [
-                {
+              candidates: [{ content: { role: "model", parts: [{
+                thoughtSignature: "opaque-signature",
+                functionCall: {
+                  id: "budget-call-1",
                   name: "simulate_budget_shift",
                   args: { appropriationId: 42, fromUnitId: "11", toUnitId: "12", amount: 150_000 },
                 },
-              ],
+              }] } }],
             };
           })();
         }
+        assert.equal(contents.at(-2).parts[0].thoughtSignature, "opaque-signature");
+        assert.equal(contents.at(-1).parts[0].functionResponse.id, "budget-call-1");
         return (async function* () {
           yield { text: "Simulation complete under LGC Sec. 336: " };
           yield { text: "shifting ₱150,000 is feasible with zero database writes." };
@@ -1573,6 +1734,20 @@ test("DE-01: get_rfq_compliance_status enforces RBAC and strictly never exposes 
   assert.ok(codes.includes("MISSING_MANDATORY_PREBID"));
   assert.ok(codes.includes("EPA_AWARD_HOLD"));
   assert.ok(codes.includes("ACTIVE_PROTEST_HOLD"));
+  mockRfq.philgepsPostedAt = "2026-08-03T00:00:00Z";
+  mockRfq.prebidAt = "2026-08-09T00:00:00Z";
+  const scheduled = await executeAiTool(
+    "get_rfq_compliance_status",
+    { rfqId: 301 },
+    { req: { currentUser: { id: 3, Role: { key: "bacSecretariat" } }, permissions: new Set(["bidding.view"]) } },
+    mockDeps
+  );
+  assert.equal(scheduled.result.prebid.prebidDaysAfterReference, 6);
+  assert.equal(scheduled.result.prebid.prebidLeadDays, 11);
+  assert.equal(scheduled.result.prebid.prebidCompliant, false);
+  for (const code of ["PREBID_TOO_EARLY", "PREBID_LEAD_TIME_SHORT"]) {
+    assert.equal(scheduled.result.complianceIssues.find((issue) => issue.code === code).ruleRef, "IRR Sec. 51.2");
+  }
   assert.ok(codes.includes("TWO_FAILED_BIDDINGS_REVIEW"));
 });
 

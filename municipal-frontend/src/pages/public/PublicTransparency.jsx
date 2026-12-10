@@ -1331,10 +1331,6 @@ export default function PublicTransparency() {
 
   useEffect(() => {
     const lguName = overview?.lgu?.name
-    const base = branding?.systemName ?? 'ProcureNance'
-    document.title = lguName
-      ? `${lguName} Procurement Record — ${base}`
-      : `${base} — Procurement Transparency Portal`
     const meta = document.querySelector('meta[name="description"]')
     if (meta && lguName) {
       meta.setAttribute(
@@ -1342,7 +1338,7 @@ export default function PublicTransparency() {
         `Procurement plans, biddings, awards, contracts and payments published by ${lguName} under RA 12009. No account required.`
       )
     }
-  }, [branding, overview])
+  }, [overview])
 
   useEffect(() => {
     const hash = location.hash

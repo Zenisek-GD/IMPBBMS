@@ -32,7 +32,7 @@ export const SETTING_KEYS = {
   // expensed on issue. COA Circular 2022-004 raised this to ₱50,000, and it has
   // moved before, so it is configuration rather than a constant.
   CAPITALIZATION_THRESHOLD: "accounting.capitalizationThreshold",
-  // The maximum lifetime of a signed-in browser session. Existing sessions keep
+  // The inactivity timeout of a signed-in browser session. Existing sessions keep
   // their issued deadline; this value is read only when a new login starts.
   SESSION_DURATION_MINUTES: "security.sessionDurationMinutes",
 
@@ -71,7 +71,7 @@ export const getSessionDurationMinutes = async ({ transaction, lock } = {}) => {
 };
 
 // ── Default branding values ────────────────────────────────────────────────
-export const DEFAULT_SYSTEM_NAME = "ProcureNance";
+export const DEFAULT_SYSTEM_NAME = "BUDGETPRO";
 export const DEFAULT_TRANSPARENCY_TITLE = "Transparency Portal";
 export const DEFAULT_TRANSPARENCY_FOOTER =
   "Published under the Implementing Rules and Regulations of RA No. 12009 " +
@@ -123,9 +123,10 @@ export const getSystemBranding = async () => {
   ];
   const rows = await SystemSetting.findAll({ where: { key: keys } });
   const map = Object.fromEntries(rows.map((row) => [row.key, row.value]));
+  const savedSystemName = map[SETTING_KEYS.SYSTEM_NAME];
 
   return {
-    systemName: map[SETTING_KEYS.SYSTEM_NAME] || DEFAULT_SYSTEM_NAME,
+    systemName: !savedSystemName || savedSystemName === "ProcureNance" ? DEFAULT_SYSTEM_NAME : savedSystemName,
     transparencyTitle: map[SETTING_KEYS.TRANSPARENCY_TITLE] || DEFAULT_TRANSPARENCY_TITLE,
     transparencyFooter: map[SETTING_KEYS.TRANSPARENCY_FOOTER] || DEFAULT_TRANSPARENCY_FOOTER,
   };

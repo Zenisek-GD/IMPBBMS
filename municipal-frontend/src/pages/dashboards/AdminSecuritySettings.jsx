@@ -224,9 +224,9 @@ export default function AdminSecuritySettings() {
         <Card className="mt-6" title="Automatic Session Logout" icon={Clock3} bodyClassName="p-5">
           {!sessionPolicy ? <p className="text-sm text-text-secondary">Loading the session security policy...</p> : (
             <div className="max-w-2xl">
-              <label htmlFor="session-duration" className="block text-sm font-semibold text-navy">Maximum signed-in session duration</label>
+              <label htmlFor="session-duration" className="block text-sm font-semibold text-navy">Sign out after inactivity</label>
               <p id="session-duration-help" className="mt-1 text-sm text-text-secondary">
-                Every authenticated session expires after this duration, including roles with 2FA disabled. This is separate from trusted-browser 2FA duration.
+                Applies to every signed-in role. Working in BUDGETPRO resets the inactivity timer.
               </p>
               <select id="session-duration" value={sessionDurationDraft ?? ''} disabled={busy || Boolean(dialog)}
                 aria-describedby="session-duration-help"
@@ -237,7 +237,7 @@ export default function AdminSecuritySettings() {
                 ))}
               </select>
               <p className="mt-3 rounded-lg bg-chip p-3 text-sm text-navy">
-                Changes affect only sessions started after you save. Active users keep the deadline issued when they signed in.
+                Users pick up the new inactivity limit the next time they sign in.
               </p>
               <div className="mt-4 flex flex-wrap gap-2">
                 <Button variant="secondary" disabled={busy || !sessionDurationChanged || Boolean(dialog)}

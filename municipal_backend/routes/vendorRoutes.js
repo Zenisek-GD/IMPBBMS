@@ -1,6 +1,7 @@
 import express from "express";
 import {
   getMyVendorProfile,
+  updatePhilgepsMembership,
   recordCounterSubmission,
   listVendors,
   reviewVendor,
@@ -49,6 +50,7 @@ router.post("/", requirePermission("bidding.publish"), recordCounterSubmission);
 // held it until now and was therefore making a committee determination on its
 // own signature.
 router.post("/:id/review", requirePermission("vendor.determineEligibility"), reviewVendor);
+router.patch("/:id/philgeps-membership", requirePermission("vendor.determineEligibility"), updatePhilgepsMembership);
 
 // Document-by-document findings, which is the evidence the determination above
 // is made on. This stays with the Secretariat: checking that each paper answers

@@ -19,6 +19,7 @@ import {
 } from "../models/marketScopingModel.js";
 import { checksumOf, safeFilename, validateFileContent } from "../services/documentStore.js";
 import { svpQuotationsDisclosable } from "../services/svpDisclosure.js";
+import { BID_ENVELOPE_ENTITY, TECHNICAL_ENVELOPE, FINANCIAL_ENVELOPE, envelopeOpeningTypes, openBidEnvelope } from "../services/bidEnvelopes.js";
 import { auditFromRequest, AUDIT_ACTIONS, withAuditTransaction } from "../services/auditLog.js";
 import { actorAudit, workflowError } from "../services/workflowSupport.js";
 import { assertDepartmentScope, getAccessibleDepartmentIds } from "../services/requisitionRecords.js";
@@ -98,6 +99,20 @@ export const accessFor = async (req, entityRef, entityId, { docType } = {}) => {
         read: has("bidding.view") || has("announcements.manage") || has("audit.viewAll"),
         write: has("announcements.manage"),
       };
+    }
+
+    case BID_ENVELOPE_ENTITY: {
+      const bid = await Bid.findByPk(entityId, { attributes: ["id", "vendorId", "rfqId", "status", "financialSealed"],
+        include: [{ model: Rfq, as: "rfq", attributes: ["status"] }] });
+      if (!bid) return { read: false, write: false };
+      let types = [];
+      if (ownVendor?.id === bid.vendorId) {
+        types = [TECHNICAL_ENVELOPE, FINANCIAL_ENVELOPE];
+      } else if (["opened", "evaluated", "awarded"].includes(bid.rfq?.status)) {
+        const opening = await BidOpeningRecord.findOne({ where: { rfqId: bid.rfqId }, attributes: ["id"] });
+        types = envelopeOpeningTypes(bid, bid.rfq, Boolean(opening), req.permissions);
+      }
+      return { read: docType ? types.includes(docType) : types.length > 0, write: false, envelopeTypes: types };
     }
 
     case "bid": {
@@ -386,6 +401,7 @@ export const listDocuments = async (req, res) => {
   }
 
   let where = { entityRef, entityId: Number(entityId) };
+  if (entityRef === BID_ENVELOPE_ENTITY) where.docType = { [Op.in]: access.envelopeTypes };
   if (entityRef === "marketScoping") {
     const links = await MarketScopingEvidence.findAll({
       where: { marketScopingId: Number(entityId) },
@@ -412,10 +428,10 @@ export const listDocuments = async (req, res) => {
 };
 
 export const downloadDocument = async (req, res) => {
-  const document = await Document.findByPk(req.params.id);
+  const document = await Document.findByPk(req.params.id, { attributes: DOCUMENT_METADATA_ATTRIBUTES });
   if (!document) return res.status(404).json({ message: "Document not found." });
 
-  const access = await accessFor(req, document.entityRef, document.entityId);
+  const access = await accessFor(req, document.entityRef, document.entityId, { docType: document.docType });
   if (!access.read) {
     await auditFromRequest(req, {
       actionType: AUDIT_ACTIONS.PERMISSION_DENIED,
@@ -427,6 +443,16 @@ export const downloadDocument = async (req, res) => {
     return res.status(403).json({ message: "You may not download that document." });
   }
 
+  const stored = await Document.findByPk(document.id, { attributes: ["id", "content"] });
+  if (!stored) return res.status(404).json({ message: "Document not found." });
+  const isEnvelope = document.entityRef === BID_ENVELOPE_ENTITY;
+  const content = isEnvelope ? openBidEnvelope({ ...document.get({ plain: true }), content: stored.content }) : stored.content;
+  if (isEnvelope) {
+    await auditFromRequest(req, { actionType: "bid.envelopeDownloaded", entityRef: "bid", entityId: document.entityId,
+      summary: "Authorized download of a demo bid envelope.", afterState: { documentId: document.id, docType: document.docType } });
+    res.setHeader("Cache-Control", "private, no-store");
+  }
+
   // Always a download, never rendered in place: an uploaded file must not be
   // able to execute in our origin. `nosniff` stops the browser second-guessing
   // the declared type.
@@ -435,7 +461,7 @@ export const downloadDocument = async (req, res) => {
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("Content-Security-Policy", "default-src 'none'; sandbox");
   res.setHeader("Content-Disposition", `attachment; filename="${document.filename}"`);
-  res.send(document.content);
+  res.send(content);
 };
 
 export const deleteDocument = async (req, res) => {

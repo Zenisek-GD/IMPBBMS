@@ -54,10 +54,14 @@ import { migrateProcurementWorkflow } from "./services/migrateProcurementWorkflo
 import { migrateAuditVisibility } from "./services/migrateAuditVisibility.js";
 import { migratePublicMessageProjectContext } from "./services/migratePublicMessageProjectContext.js";
 import { migrateBudgetControls } from "./services/migrateBudgetControls.js";
+import { migrateBudgetYearEnd } from "./services/migrateBudgetYearEnd.js";
 import { migrateMarketScoping } from "./services/migrateMarketScoping.js";
 import { ensureDepartmentHierarchyColumns, migrateDepartmentHierarchy } from "./services/migrateDepartmentHierarchy.js";
 import { ensureProposalsToProcurementColumns, migrateProposalsToProcurement } from "./services/migrateProposalsToProcurement.js";
 import { migrateAiDecisionSupport } from "./migrateAiDecisionSupport.js";
+import { migrateSupplyDeliveryColumns } from "./services/migrateSupplyDelivery.js";
+import { migrateConferenceEvidence } from "./services/migrateConferenceEvidence.js";
+import { migrateVendorPhilgepsMembership } from "./services/migrateVendorPhilgepsMembership.js";
 
 const args = new Set(process.argv.slice(2));
 const mode = args.has("--force")
@@ -169,6 +173,9 @@ const run = async () => {
     await migrateRoleSecurity();
     await ensureDepartmentHierarchyColumns();
     await ensureProposalsToProcurementColumns();
+    await migrateSupplyDeliveryColumns();
+    await migrateConferenceEvidence();
+    await migrateVendorPhilgepsMembership();
   }
 
   if (mode === "force") {
@@ -216,6 +223,8 @@ const run = async () => {
 
   const budgetControls = await migrateBudgetControls();
   console.log(`Budget controls ready: ${budgetControls.granted} new role permissions granted.`);
+  await migrateBudgetYearEnd();
+  console.log("Budget year-end register and original amounts are ready.");
 
   const marketScoping = await migrateMarketScoping();
   console.log(

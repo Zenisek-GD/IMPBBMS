@@ -124,7 +124,7 @@ export default function Sidebar({ brandTitle, brandSubtitle, sections, collapsed
           </div>
         ))}
 
-        <div className="border-t border-border-muted pt-3">
+        {user?.role !== 'vendor' && <div className="border-t border-border-muted pt-3">
           {!collapsed && (
             <p className="px-2 pb-1.5 text-[12px] font-medium tracking-[0.04em] text-text-faint uppercase">
               Support
@@ -140,7 +140,7 @@ export default function Sidebar({ brandTitle, brandSubtitle, sections, collapsed
             <CircleHelp size={15} strokeWidth={2} className="shrink-0" />
             {!collapsed && <span className="truncate">Help &amp; Guide</span>}
           </NavLink>
-        </div>
+        </div>}
 
         {/* The account block. `mt-auto` sits it at the foot of the rail when the
             nav is short, and lets it scroll up with the links when the nav is

@@ -164,8 +164,8 @@ const executeReenactment = async (request, transaction) => {
     const amount = money(selection.amount);
     ensure(cents(amount) > 0 && cents(amount) <= cents(row.amount), "The reenacted amount must be positive and cannot exceed its prior-year authority.");
     total += cents(amount);
-    const { id, createdAt, updatedAt, executiveBudgetId, budgetProposalLineId, ...values } = recordState(row);
-    void id; void createdAt; void updatedAt; void executiveBudgetId; void budgetProposalLineId;
+    const { id, createdAt, updatedAt, executiveBudgetId, budgetProposalLineId, originalAmount, ...values } = recordState(row);
+    void id; void createdAt; void updatedAt; void executiveBudgetId; void budgetProposalLineId; void originalAmount;
     after.push(recordState(await Appropriation.create({ ...values, amount, fiscalYear: request.fiscalYear, type: "reenacted", ordinanceNo: request.authorityReference, remarks: `${request.reason}\nPrior appropriation #${row.id}; approved budget request #${request.id}; eligibility ${selection.eligibility}.`, recordedById: request.requesterId }, { transaction })));
   }
   ensure(total <= cents(request.payload.recurringIncomeAmount), "The selected reenactment exceeds reviewed recurring income; obtain the authorized reductions first.");
@@ -239,6 +239,7 @@ export const executeBudgetControl = async (request, actor, transaction) => {
   if (request.kind === "closeout") {
     ensure(allocation.status === "active", "This project already has an approved financial closeout.");
     ensure(CLOSEOUT_CLASSIFICATIONS.includes(request.classification), "Select the proper closeout classification.", 400);
+    ensure(request.classification !== "revertedAmount", "Record actual reversions through the year-end and savings register.");
     ensure(request.payload.finalAccountsConfirmed === true && request.payload.liabilitiesReviewed === true, "Confirm final accounts and outstanding liabilities before closeout.");
     const originalPosition = position;
     const obligations = await settleCloseoutObligations(source, request, transaction);
@@ -270,6 +271,7 @@ export const executeBudgetControl = async (request, actor, transaction) => {
   ensure(destAllocation?.status === "active", "The destination needs an existing active approved allocation.");
   ensure(cents(destAllocation.amount) + cents(request.amount) <= cents(destination.entry.abc), "The destination allocation would exceed its approved procurement plan; amend the plan first.");
   for (const key of ["fiscalYear", "fund", "expenseClass", "departmentId"]) ensure(source.appropriation[key] === destination.appropriation[key], "This transfer is outside the permitted fiscal year, fund, expense class or office. Use the applicable formal budget ordinance process.");
+  ensure(source.appropriation.id === destination.appropriation.id, "Use an authorized augmentation or supplemental appropriation to move funds between ordinance items.");
   ensure(source.sector && source.sector === destination.sector, "Transfers require the same verified development sector; unrelated or unidentified sectors cannot exchange funds.");
   const approvedAvailable = await transferableProjectBalance(source.entry.id, { transaction });
   ensure(Number(request.amount) <= approvedAvailable, "The source does not have enough approved transferable funds.");
@@ -292,16 +294,6 @@ export const executeBudgetControl = async (request, actor, transaction) => {
   }
   await allocation.update({ amount: money(Number(allocation.amount) - Number(request.amount)) }, { transaction });
   await destAllocation.update({ amount: money(Number(destAllocation.amount) + Number(request.amount)) }, { transaction });
-  if (source.appropriation.id !== destination.appropriation.id) {
-    const sourcePool = await computeAppropriationUnitPool(source.appropriation.id, { transaction });
-    ensure(
-      cents(sourcePool?.unallocatedParentPool ?? 0) >= cents(request.amount) &&
-        cents(sourcePool?.unallocatedParentReserveAvailable ?? 0) >= cents(request.amount),
-      "Reduce or release the source appropriation's division allocations first before transferring funds to another appropriation."
-    );
-    await source.appropriation.update({ amount: money(Number(source.appropriation.amount) - Number(request.amount)) }, { transaction });
-    await destination.appropriation.update({ amount: money(Number(destination.appropriation.amount) + Number(request.amount)) }, { transaction });
-  }
   await request.update({ destinationAppropriationId: destination.appropriation.id }, { transaction });
   return { before, after: { source: await projectFinancialPosition(source.entry.id, { transaction }), destination: await projectFinancialPosition(destination.entry.id, { transaction }), sourceAppropriation: recordState(source.appropriation), destinationAppropriation: recordState(destination.appropriation), approvedAvailable: money(approvedAvailable - Number(request.amount)) } };
 };

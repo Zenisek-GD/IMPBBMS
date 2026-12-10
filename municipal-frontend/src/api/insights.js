@@ -14,7 +14,7 @@ export const fetchEntityTimeline = (entityRef, entityId) =>
 // The export is a CSV download, so it bypasses the JSON client.
 export const auditExportUrl = `${apiClient.defaults.baseURL}/audit/export`
 
-export const fetchDss = (params = {}) => apiClient.get('/dss', { params }).then((res) => res.data)
+export const fetchDss = (params = {}, { signal } = {}) => apiClient.get('/dss', { params, signal }).then((res) => res.data)
 
 export const generateDssAiBrief = ({ fiscalYear, forceRefresh = false } = {}, { signal } = {}) =>
   apiClient.post('/dss/ai/brief', { fiscalYear, forceRefresh }, { timeout: 60000, signal }).then((res) => res.data)

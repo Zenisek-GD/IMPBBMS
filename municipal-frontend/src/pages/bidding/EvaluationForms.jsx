@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { saveTwgAssessment } from '../../api/bidding'
-import { fetchDocuments } from '../../api/documents'
+import { downloadDocument, fetchDocuments } from '../../api/documents'
 import Modal from '../../components/ui/Modal'
 import LargeFormPage from '../../components/ui/LargeFormPage'
 import Button from '../../components/ui/Button'
@@ -188,11 +188,24 @@ export function PostQualificationModal({ bid, rfq, onClose, onSubmit }) {
   const [remarks, setRemarks] = useState('')
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
+  const [ownershipDeclarationReviewed, setOwnershipDeclarationReviewed] = useState(false)
+  const [financialEnvelopeReviewed, setFinancialEnvelopeReviewed] = useState(false)
+  const ownership = bid.evidence?.find((file) => file.docType === 'beneficialOwnershipDeclaration')
+  const financial = bid.envelopes?.find((file) => file.docType === 'financialBidEnvelope')
+  const ownershipApplies = ['competitiveBidding', 'limitedSourceBidding', 'competitiveDialogue', 'unsolicitedOffer'].includes(rfq?.modeKey)
   return <Modal title={`Final supplier verification (post-qualification) — ${bid.vendorName}`} onClose={onClose}><form className="space-y-4" onSubmit={async (event) => {
     event.preventDefault(); setError(''); setSaving(true)
-    try { await onSubmit({ result: Object.values(checklist).every((value) => value === 'ok') ? 'passed' : 'failed', checklist, remarks }); onClose() } catch (err) { setError(err.response?.data?.message ?? 'Could not record the verification.') } finally { setSaving(false) }
+    try { await onSubmit({ result: Object.values(checklist).every((value) => value === 'ok') ? 'passed' : 'failed', checklist, remarks, ownershipDeclarationReviewed, financialEnvelopeReviewed }); onClose() } catch (err) { setError(err.response?.data?.message ?? 'Could not record the verification.') } finally { setSaving(false) }
   }}>
     {rfq?.modeKey === 'smallValueProcurement' && <div className="rounded border border-border-muted p-3"><p className="mb-2 text-sm font-semibold text-navy">Submitted quotation evidence</p><QuotationEvidence rfq={rfq} bid={bid} onError={setError} /></div>}
+    {ownership ? <div className="space-y-2 rounded border border-border-muted p-3">
+      <Button type="button" variant="secondary" size="sm" onClick={() => downloadDocument(ownership.id, ownership.filename).catch(() => setError('Could not download the declaration.'))}>Open beneficial ownership declaration</Button>
+      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={ownershipDeclarationReviewed} onChange={(event) => setOwnershipDeclarationReviewed(event.target.checked)} /> I reviewed the submitted declaration</label>
+    </div> : ownershipApplies && <p className="text-sm text-text-secondary">Beneficial ownership evidence is missing from this submission. Verify the applicable declaration against the bidder’s official records.</p>}
+    {financial && <div className="space-y-2 rounded border border-border-muted p-3">
+      <Button type="button" variant="secondary" size="sm" onClick={() => downloadDocument(financial.id, financial.filename).catch(() => setError('Could not download the financial envelope.'))}>Open financial envelope</Button>
+      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={financialEnvelopeReviewed} onChange={(event) => setFinancialEnvelopeReviewed(event.target.checked)} /> I verified that the signed financial proposal matches the recorded bid price.</label>
+    </div>}
     {Object.entries(checklist).map(([key, value]) => <label key={key} className="block text-sm capitalize text-text-secondary">{key} verification{key === 'financial' ? ' (documents and capacity)' : ''}<select required value={value} onChange={(event) => setChecklist({ ...checklist, [key]: event.target.value })} className={inputClass}><option value="">Select result</option><option value="ok">Verified and compliant</option><option value="failed">Failed verification</option></select></label>)}
     <label className="block text-xs text-text-secondary">Verification findings<textarea required={Object.values(checklist).includes('failed') || rfq?.modeKey === 'smallValueProcurement'} rows={3} value={remarks} onChange={(event) => setRemarks(event.target.value)} className={inputClass} /></label>
     {error && <p role="alert" className="text-sm text-danger">{error}</p>}

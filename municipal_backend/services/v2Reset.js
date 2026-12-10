@@ -17,8 +17,8 @@ const cleared = new Set(`TrustedDevice LoginSession RateLimitBucket Appropriatio
   BacResolution ProcurementAttempt NegotiatedReview FailureRecord BacDecisionVote EvaluationPlan
   EvaluatorDeclaration EvaluationReturn EvaluationCriteriaAmendment Document ScheduleAmendment
   ActivationToken OtpChallenge ExecutiveBudget BudgetProposal BudgetProposalLine BudgetProceeding
-  Security Notification PublicMessage Contract Delivery Invoice Payment MutationReceipt ProjectAllocation
-  BudgetControlRequest PendingItem AuditLog RecordFingerprint SecurityAlert GeneratedDocument
+  Security Notification PublicMessage Contract Delivery Invoice Payment SupplyStageEmail MutationReceipt ProjectAllocation
+  BudgetControlRequest BudgetYearClosing PendingItem AuditLog RecordFingerprint SecurityAlert GeneratedDocument
   LiveConferenceSession ConferenceAttendance ObserverOrganization ObserverInvitation ObservationReport Protest
   DivisionAllocation MarketScoping MarketScopingItem MarketScopingMethod MarketScopingSupplier
   MarketScopingObservation MarketScopingAssessment MarketScopingRisk MarketScopingReview MarketScopingEvidence

@@ -30,6 +30,7 @@ import { loadMarketScopingPolicy } from "../services/marketScopingPolicy.js";
 import { buildLedger } from "../services/budgetLedger.js";
 import { fiscalYearFilter, sumMoney } from "../services/financialCalculations.js";
 import { computeDssRiskSignals, resolveLguThresholds } from "../services/dssRiskEngine.js";
+import { listStalledSupplyFindings } from "../services/supplyWorkflow.js";
 import { getPolicyIndexStats, MIN_GROUNDING_SCORE } from "../services/policyRag.js";
 import { AUDIT_ACTIONS, withAuditTransaction, recordAudit } from "../services/auditLog.js";
 import { workflowError } from "../services/workflowSupport.js";
@@ -155,7 +156,7 @@ export const buildDssOverview = async (rawFiscalYear, { user = null } = {}) => {
       },
       include: [
         { model: Department, as: "implementingUnit" },
-        { model: Appropriation, as: "appropriation", attributes: ["fiscalYear", "expenseClass", "title", "ordinanceNo"] },
+        { model: Appropriation, as: "appropriation", attributes: ["fiscalYear", "expenseClass", "type", "fund", "title", "ordinanceNo"] },
       ],
       order: [["id", "ASC"]],
     }),
@@ -347,7 +348,9 @@ export const buildDssOverview = async (rawFiscalYear, { user = null } = {}) => {
         grossExpenses: office.grossExpenses,
         supplierPaid: office.supplierPaid,
         unallocated: office.unallocated,
+        unobligated: office.unobligated,
         unexpended: office.unexpended,
+        unpaidObligations: office.unpaid,
       },
     ])
   );
@@ -397,6 +400,7 @@ export const buildDssOverview = async (rawFiscalYear, { user = null } = {}) => {
     protests,
     marketScopings,
     marketScopingPolicy,
+    supplyFindings: await listStalledSupplyFindings(contracts),
     lgu,
   });
 
@@ -583,11 +587,13 @@ export const buildDssOverview = async (rawFiscalYear, { user = null } = {}) => {
       totalGrossExpenses: ledger.totals.grossExpenses,
       totalAvailable: ledger.totals.unallocated,
       totalRemaining: ledger.totals.unexpended,
+      totalUnobligated: ledger.totals.unobligated,
       recognizedSavings: ledger.totals.recognizedSavings,
       totalObligated: ledger.totals.obligated,
       obligationRate: currentObligationRate,
       totalTaxesWithheld: ledger.totals.taxesWithheld,
       totalRetention: ledger.totals.retention,
+      totalOutstandingRetention: ledger.totals.outstandingRetention,
       totalUnpaid: ledger.totals.unpaid,
       totalAllocated,
       totalDisbursed,

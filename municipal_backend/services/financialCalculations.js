@@ -42,7 +42,22 @@ export function paymentGross(payment) {
   return sumMoney(["amount", "ewtAmount", "vatWithheldAmount", "retentionAmount", "liquidatedDamages", "otherDeductions"], (key) => payment[key]);
 }
 
-export function calculateFinancialPosition({ plannedAmount = 0, allocations = [], obligations = [], invoices = [], payments = [], closeouts = [] } = {}) {
+export function describeBudgetBalance({ original = null, authorized = null, obligations = [], released = [], settlements = [], appliedVoucherAmount } = {}) {
+  const netObligations = sumMoney(obligations.filter((row) => row.status === "obligated"), (row) => row.amount);
+  const recordedPayments = sumMoney(released.filter((row) => row.status === "released"), paymentGross);
+  const otherSettlements = sumMoney(settlements.filter((row) => row.payload.component === "obligation"), (row) => row.amount);
+  const appliedSettlements = sumMoney([appliedVoucherAmount ?? recordedPayments, otherSettlements], (value) => value);
+  return {
+    originalAppropriation: original == null ? null : money(original),
+    currentAuthorizedAppropriation: authorized == null ? null : money(authorized),
+    netAuthorizedAdjustment: original == null || authorized == null ? null : difference(authorized, original),
+    netObligations, recordedPayments, otherSettlements, appliedSettlements,
+    unpaidObligations: Math.max(0, difference(netObligations, appliedSettlements)),
+    unobligatedBalance: authorized == null ? null : difference(authorized, netObligations),
+  };
+}
+
+export function calculateFinancialPosition({ plannedAmount = 0, allocations = [], obligations = [], invoices = [], payments = [], closeouts = [], settlements = [] } = {}) {
   const released = payments.filter((row) => row.status === "released");
   const approvedCloseouts = closeouts.filter((row) => row.kind === "closeout" && row.status === "approved");
   const allocated = sumMoney(allocations.filter((row) => ["active", "closed"].includes(row.status)), (row) => row.amount);
@@ -61,6 +76,10 @@ export function calculateFinancialPosition({ plannedAmount = 0, allocations = []
   const unreviewedInvoiceGross = sumMoney(invoices.filter((row) => row.status === "submitted"), (row) => row.amount);
   const unpaidCertifiedGross = sumMoney(invoices.filter((row) => row.status === "certified"), (row) => row.amount);
   const reserved = Math.max(obligated, grossExpenses, certifiedGross);
+  const vouchers = new Set(released.map((row) => row.id));
+  const settled = (component) => sumMoney(settlements.filter((row) => row.payload?.component === component && vouchers.has(row.payload.voucherId)), (row) => row.amount);
+  const outstandingRetention = Math.max(0, difference(retention, settled("retention")));
+  const taxesAwaitingRemittance = Math.max(0, difference(taxesWithheld, settled("withholding")));
   return {
     plannedAmount: money(plannedAmount), allocated, obligated, invoicedGross, certifiedGross,
     grossExpenses, supplierPaid, taxesWithheld, retention, liquidatedDamages, otherDeductions,
@@ -68,10 +87,10 @@ export function calculateFinancialPosition({ plannedAmount = 0, allocations = []
     unsettledInvoiceCount: unreleasedInvoices.length,
     // These deductions remain liabilities until a separate remittance or
     // retention-release record proves settlement. They are not savings.
-    outstandingRetention: retention, taxesAwaitingRemittance: taxesWithheld,
+    outstandingRetention, taxesAwaitingRemittance,
     remainingFunds: difference(allocated, grossExpenses), available: difference(allocated, reserved),
     approvedAvailable: Math.max(0, difference(allocated, reserved)),
-    totalOutstandingLiabilities: sumMoney([Math.max(unpaid, unpaidCertifiedGross), retention, taxesWithheld], (value) => value),
+    totalOutstandingLiabilities: sumMoney([Math.max(unpaid, unpaidCertifiedGross), outstandingRetention, taxesAwaitingRemittance], (value) => value),
     recognizedSavings, financialCloseoutApproved: approvedCloseouts.length > 0,
   };
 }

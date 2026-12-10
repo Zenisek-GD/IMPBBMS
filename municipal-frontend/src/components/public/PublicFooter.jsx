@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ArrowRight } from 'lucide-react'
 import BrandMark from '../brand/BrandMark'
+import { SYSTEM_NAME } from '../../config/branding'
 
 const DEFAULT_FOOTER =
   'Published under the Implementing Rules and Regulations of RA No. 12009 (New Government Procurement ' +
@@ -11,7 +12,7 @@ const DEFAULT_FOOTER =
   'shown here, file a request with the BAC Secretariat.'
 
 export default function PublicFooter({ transparencyFooter, lguName, lguAddress, systemName }) {
-  const brandTitle = systemName || 'ProcureNance'
+  const brandTitle = systemName || SYSTEM_NAME
   const municipality = lguName || 'Municipality of Roxas, Oriental Mindoro'
   const currentYear = new Date().getFullYear()
   const contentRef = useRef(null)

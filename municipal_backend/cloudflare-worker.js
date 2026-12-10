@@ -17,7 +17,7 @@ assertPublicSnapshot(publicDemoSnapshot);
 // `node --env-file=.env scripts/generatePublicDemoSnapshot.js`; it includes no
 // credentials, drafts, sessions, contact details, or internal fields.
 const demoBranding = {
-  systemName: "ProcureNance",
+  systemName: "BUDGETPRO",
   transparencyTitle: "Transparency Portal",
   transparencyFooter:
     "Published under the Implementing Rules and Regulations of RA No. 12009 (New Government Procurement Act). These pages show approved and published records only.",
@@ -196,10 +196,12 @@ export default {
     configureDatabaseConnection();
     const { runSecurityScan } = await import("./controllers/securityController.js");
     const { closeExpiredProcurements } = await import("./services/procurementDeadlineSweep.js");
+    const { sweepSupplyOverdue } = await import("./services/supplyOverdueSweep.js");
     ctx.waitUntil(
       Promise.all([
         runSecurityScan(null, null),
         closeExpiredProcurements(),
+        sweepSupplyOverdue(),
         // Prevent expired cookie sessions accumulating indefinitely in D1.
         env.SESSIONS.prepare("DELETE FROM sessions WHERE expires_at <= ?").bind(Date.now()).run(),
         env.SESSIONS.prepare("DELETE FROM rate_limits WHERE expires_at <= ?").bind(Date.now()).run(),

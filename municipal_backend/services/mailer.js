@@ -54,6 +54,29 @@ export const verifyMailTransport = async () => {
 
 const from = () => `"${mailConfig.fromName}" <${mailConfig.fromAddress}>`;
 
+// Workflow alerts use the same SMTP configuration but require confirmation.
+// The console fallback used by activation flows never counts as delivery.
+export async function sendSupplyStageEmail({ to, subject, text, messageId }) {
+  const smtp = getTransport();
+  if (!smtp) return { accepted: false, retryable: true, code: "smtp_unconfigured" };
+  try {
+    const info = await smtp.sendMail({ from: from(), to, subject, text, messageId });
+    const accepted = (info.accepted ?? []).some((address) => String(address).toLowerCase() === to.toLowerCase());
+    return { accepted, code: accepted ? null : "recipient_not_accepted" };
+  } catch (error) {
+    const explicitRejection = Number(error.responseCode);
+    const temporary = explicitRejection >= 400 && explicitRejection < 500;
+    const beforeSubmission = ["CONN", "AUTH", "MAIL FROM", "RCPT TO"].includes(error.command);
+    const networkFailure = ["ECONNECTION", "ETIMEDOUT", "ESOCKET", "EDNS"].includes(error.code);
+    return {
+      accepted: false,
+      retryable: temporary || (beforeSubmission && networkFailure),
+      uncertain: !explicitRejection && !beforeSubmission && networkFailure,
+      code: explicitRejection ? `smtp_${explicitRejection}` : "smtp_transport_error",
+    };
+  }
+}
+
 // Console fallback for local work without credentials. Deliberately prints the
 // full body: this mode exists so a developer can follow the flow, and it only
 // ever runs when nothing is configured to send.

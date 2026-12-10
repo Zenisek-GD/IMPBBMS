@@ -4,6 +4,7 @@ import { Search, Menu } from 'lucide-react'
 import NotificationBell from './NotificationBell'
 import ThemeToggle from '../ui/ThemeToggle'
 import BrandMark from '../brand/BrandMark'
+import { SYSTEM_NAME, SYSTEM_TITLE } from '../../config/branding'
 
 // Shared top bar. Uses the `brand` tokens rather than `accent`, because this
 // strip stays dark in both themes — inverting it would leave the app with no
@@ -24,9 +25,10 @@ import BrandMark from '../brand/BrandMark'
 //
 // ── DYNAMIC SYSTEM NAME ─────────────────────────────────────────────────────
 // The wordmark is configurable by the system administrator through System
-// Settings → Branding. It falls back to "ProcureNance" when no override is set.
+// Settings → Branding.
 export default function TopNavBar({ sections = [], lguName, systemName, onOpenNavigation, navigationOpen = false }) {
   const navigate = useNavigate()
+  const brandName = systemName || SYSTEM_NAME
   const [search, setSearch] = useState('')
   const [noMatch, setNoMatch] = useState(false)
   const destinations = sections.flatMap((section) => section.items)
@@ -44,7 +46,7 @@ export default function TopNavBar({ sections = [], lguName, systemName, onOpenNa
         <button type="button" aria-label="Open navigation" aria-controls="mobile-navigation-drawer" aria-expanded={navigationOpen} onClick={onOpenNavigation} className="flex h-11 w-11 shrink-0 items-center justify-center text-brand-fg md:hidden"><Menu size={20} /></button>
         <BrandMark priority className="size-9 sm:size-10" alt="" />
         <div className="flex min-w-0 flex-col leading-tight">
-          <span title={systemName || 'ProcureNance'} className="truncate text-[17px] font-semibold tracking-[-0.01em] text-brand-fg">{systemName || 'ProcureNance'}</span>
+          <span title={brandName === SYSTEM_NAME ? SYSTEM_TITLE : brandName} className="truncate text-[17px] font-semibold tracking-[-0.01em] text-brand-fg">{brandName}</span>
           {lguName && (
             <span className="truncate text-[11px] tracking-[0.02em] text-topnav-link">{lguName}</span>
           )}

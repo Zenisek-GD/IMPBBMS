@@ -12,6 +12,7 @@ import { updatePreferences } from '../api/auth'
 import useKeyboardShortcuts from '../hooks/useKeyboardShortcuts'
 import { ActionQueueProvider } from '../context/ActionQueueContext'
 import { useActionQueue } from '../context/useActionQueue'
+import BudgetProAssistant from '../components/ai/BudgetProAssistant'
 
 // Wraps every authenticated page whose role has a real nav config. Roles
 // without one are routed to /coming-soon instead (see roleLanding.js), so
@@ -36,6 +37,7 @@ function WorkspaceShell() {
   const [signingOut, setSigningOut] = useState(false)
   const [checkingSession, setCheckingSession] = useState(false)
   const { counts } = useActionQueue()
+  const hasAssistant = user?.permissions?.some((permission) => ['audit.viewAll', 'budget.view'].includes(permission))
   const canViewReports = user?.permissions?.some((permission) => ['app.view', 'app.viewPublished', 'bidding.view', 'bidding.evaluate', 'bidding.technicalInput', 'contract.view', 'contract.viewPublished', 'delivery.submitInvoice', 'audit.viewAll', 'audit.viewLogs'].includes(permission))
 
   // A mobile navigation drawer cannot stay open after its desktop rail becomes
@@ -188,6 +190,7 @@ function WorkspaceShell() {
   }, [])
 
   return (
+    <BudgetProAssistant key={user?.id} navigation={effectiveSections} blocked={mobileNavOpen || confirmingLogout || Boolean(sessionWarning)}>
     <div className="flex min-h-[100svh] h-[100dvh] flex-col bg-canvas">
       <TopNavBar
         sections={effectiveSections}
@@ -207,7 +210,7 @@ function WorkspaceShell() {
           onLogout={() => setConfirmingLogout(true)}
         />
         </div>
-        <main className="min-w-0 flex-1 overflow-y-auto bg-canvas">
+        <main className={`min-w-0 flex-1 overflow-y-auto bg-canvas ${hasAssistant ? 'pb-20' : ''}`}>
           <Outlet />
         </main>
       </div>
@@ -275,14 +278,15 @@ function WorkspaceShell() {
 
       {sessionWarning && !confirmingLogout && (
         <Modal
+          id="session-warning"
           title="Session ending soon"
           size="sm"
           onClose={dismissSessionWarning}
         >
           <div className="flex flex-col gap-4">
             <p className="text-sm leading-relaxed text-text-secondary">
-              For your security, this session ends after {user?.sessionDurationMinutes ?? 30} minutes. Save any unfinished work now.
-              Draft recovery keeps supported forms on this browser for your next sign-in. Files must be selected again. Continuing does not extend the session deadline.
+              You’ll be signed out after {user?.sessionDurationMinutes ?? 30} minutes of inactivity.
+              Select Continue working to reset the idle timer.
             </p>
             <div className="flex flex-wrap justify-end gap-2">
               <Button variant="secondary" disabled={checkingSession} onClick={() => setConfirmingLogout(true)}>
@@ -297,5 +301,6 @@ function WorkspaceShell() {
       )}
 
     </div>
+    </BudgetProAssistant>
   )
 }

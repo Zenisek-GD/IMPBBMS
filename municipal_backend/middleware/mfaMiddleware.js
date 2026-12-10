@@ -5,7 +5,7 @@ import { roleRequiresTwoFactor } from "../services/authPolicy.js";
 import { destroyLoginSession } from "../services/loginSession.js";
 
 const allowed = (path) => [
-  "/api/auth/me", "/api/auth/logout", "/api/auth/mfa",
+  "/api/auth/me", "/api/auth/activity", "/api/auth/logout", "/api/auth/mfa",
   "/api/auth/login", "/api/public", "/api/activation",
 ].some((prefix) => path === prefix || path.startsWith(prefix + "/"));
 
@@ -27,7 +27,7 @@ export const requireMfaEnrollment = async (req, res, next) => {
     req.session.mfaRequiredAtLogin = false;
     return next();
   }
-  // Next-login changes preserve password-only sessions until their fixed deadline.
+  // Next-login changes preserve the current session's MFA policy.
   // Forced changes are enforced above with the independent session revision.
   if (req.session.mfaRequiredAtLogin === false) return next();
   const enrollment = await MfaEnrollment.findOne({ where: { userId: user.id } });

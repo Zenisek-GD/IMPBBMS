@@ -620,7 +620,7 @@ export default function Appropriations() {
         }
       />
 
-      <div className="flex flex-wrap items-center justify-between gap-3"><FiscalYearFilter value={fiscalYear} onChange={setFiscalYear} /><Link className="text-sm text-navy underline" to="/budget/controls">Allocations, closeouts and budget transfers</Link></div>
+      <div className="flex flex-wrap items-center gap-4"><FiscalYearFilter value={fiscalYear} onChange={setFiscalYear} /><Link className="text-sm text-navy underline" to="/budget/controls">Allocations and closeouts</Link><Link className="text-sm text-navy underline" to="/budget/year-end">Savings and year-end closing</Link></div>
       {error && <p role="alert" className="text-sm text-danger">{error}</p>}
       <p className="text-xs text-text-secondary">Totals below include enacted lines only. Draft amounts are proposals. Closed lines retain their historical records.</p>
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">

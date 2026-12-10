@@ -99,9 +99,11 @@ export {
   MESSAGE_CATEGORIES,
 } from "./publicMessageModel.js";
 export { Contract, Delivery } from "./contractModel.js";
+export { SupplyStageEmail } from "./supplyStageEmailModel.js";
 export { Invoice, Payment } from "./paymentModel.js";
 export { MutationReceipt } from "./mutationReceiptModel.js";
 export { ProjectAllocation, BudgetControlRequest, BUDGET_CONTROL_KINDS, CLOSEOUT_CLASSIFICATIONS } from "./budgetControlModel.js";
+export { BudgetYearClosing } from "./budgetYearClosingModel.js";
 export { PendingItem } from "./pendingItemModel.js";
 export { AuditLog } from "./auditLogModel.js";
 export {

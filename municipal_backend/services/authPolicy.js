@@ -10,7 +10,7 @@ export const SESSION_DURATION_MS = sessionDurationMs(DEFAULT_SESSION_DURATION_MI
 export const TRUST_DURATION_MS = 30 * 60 * 1000;
 export const PENDING_MFA_TTL_MS = 5 * 60 * 1000;
 export const sessionExpiredMessage = (minutes = DEFAULT_SESSION_DURATION_MINUTES) =>
-  `Your session has expired after ${isSessionDurationMinutes(minutes) ? minutes : DEFAULT_SESSION_DURATION_MINUTES} minutes. Please log in again.`;
+  `Your session expired after ${isSessionDurationMinutes(minutes) ? minutes : DEFAULT_SESSION_DURATION_MINUTES} minutes of inactivity. Please log in again.`;
 export const SESSION_EXPIRED_MESSAGE = sessionExpiredMessage();
 // Used only to preserve the old policy during the additive migration.
 export const AUTH_POLICY_KEY = "security.twoFactorEnabled";
@@ -53,10 +53,13 @@ export const sessionExpired = (session, now = Date.now()) =>
   Boolean(session?.sessionExpired || (session?.userId &&
     (!Number.isFinite(session.loginSessionExpiresAt) || now >= session.loginSessionExpiresAt)));
 
+export const sessionDurationFor = (session) => isSessionDurationMinutes(session.loginSessionDurationMinutes)
+  ? session.loginSessionDurationMinutes : DEFAULT_SESSION_DURATION_MINUTES;
+
 export const sessionDetails = (req) => ({
   loginSessionExpiresAt: req.session.loginSessionExpiresAt ?? null,
-  sessionDurationMinutes: isSessionDurationMinutes(req.session.loginSessionDurationMinutes)
-    ? req.session.loginSessionDurationMinutes : DEFAULT_SESSION_DURATION_MINUTES,
+  sessionStartedAt: req.session.authAt ?? null,
+  sessionDurationMinutes: sessionDurationFor(req.session),
   twoFactorTrustedUntil: req.session.twoFactorTrustedUntil ?? null,
   serverTime: Date.now(),
   mfaEnrollmentRequired: Boolean(req.session.mfaEnrollmentRequired),

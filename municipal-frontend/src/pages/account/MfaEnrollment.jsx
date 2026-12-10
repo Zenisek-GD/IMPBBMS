@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { ShieldCheck, Smartphone, KeyRound, Copy, Check, AlertTriangle, Download } from 'lucide-react'
 import * as authApi from '../../api/auth'
 import { useAuth } from '../../context/useAuth'
+import { canReadRecordPage, deliveryRecordPath } from '../../config/recordAccess'
 import DashboardPage from '../../components/ui/DashboardPage'
 import PageHeader from '../../components/ui/PageHeader'
 import Card from '../../components/ui/Card'
@@ -131,6 +132,7 @@ export function RecoveryCodeList({ codes, onAcknowledge, busy = false }) {
 export default function MfaEnrollment() {
   const { setUser, logout } = useAuth()
   const navigate = useNavigate()
+  const { state } = useLocation()
   const [enrollment, setEnrollment] = useState(null)
   const [token, setToken] = useState('')
   const [codes, setCodes] = useState(null)
@@ -197,7 +199,8 @@ export default function MfaEnrollment() {
       const currentUser = await authApi.fetchCurrentUser()
       if (currentUser.mfaEnrollmentRequired) throw new Error('MFA session not yet confirmed')
       setUser(currentUser)
-      navigate('/home', { replace: true })
+      const delivery = canReadRecordPage('/deliveries', currentUser.permissions) && deliveryRecordPath(state?.deliveryId)
+      navigate(delivery || '/home', { replace: true })
     } catch {
       setError('Your workspace could not be opened. Keep your recovery codes safe and try again.')
     } finally {

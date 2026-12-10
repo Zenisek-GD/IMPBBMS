@@ -113,6 +113,9 @@ export const Delivery = sequelize.define("Delivery", {
   deliveredAt: { type: DataTypes.DATE, allowNull: true },
   inspectedAt: { type: DataTypes.DATE, allowNull: true },
   description: { type: DataTypes.TEXT, allowNull: true },
+  fulfillmentType: { type: DataTypes.ENUM("goods", "services", "works"), allowNull: true },
+  deliveryReference: { type: DataTypes.STRING(120), allowNull: true },
+  isPartial: { type: DataTypes.BOOLEAN, allowNull: true },
 
   status: {
     type: DataTypes.ENUM("reported", "underInspection", "accepted", "rejected"),
@@ -128,7 +131,7 @@ export const Delivery = sequelize.define("Delivery", {
   // ceiling when it is absent.
   acceptedValue: { type: DataTypes.DECIMAL(14, 2), allowNull: true },
   remarks: { type: DataTypes.TEXT, allowNull: true },
-});
+}, { indexes: [{ name: "delivery_contract_reference_uq", unique: true, fields: ["contractId", "deliveryReference"] }] });
 
 Delivery.belongsTo(Contract, { as: "contract", foreignKey: "contractId" });
 Contract.hasMany(Delivery, { as: "deliveries", foreignKey: "contractId" });

@@ -23,6 +23,7 @@ import LargeFormPage from '../../components/ui/LargeFormPage'
 import Pagination from '../../components/ui/Pagination'
 import TableToolbar from '../../components/ui/TableToolbar'
 import SortableTh, { Th } from '../../components/ui/SortableTh'
+import { printProcurementWorksheet } from './printProcurementWorksheet'
 import { NextInline } from '../../components/ui/NextStep'
 import { rfqNext } from '../../config/nextSteps'
 import { useServerTable } from '../../components/ui/useServerTable'
@@ -332,6 +333,15 @@ function AbstractOfBidsModal({ rfq, onClose }) {
             {data.bidsReceived} {isSmallValue ? 'quotation' : 'bid'}{data.bidsReceived === 1 ? '' : 's'} received, closing{' '}
             {data.closingDate ? new Date(data.closingDate).toLocaleDateString('en-PH') : '—'}.
           </p>
+          <Button variant="secondary" className="mt-3" onClick={() => {
+            const opened = data.openedAt ? new Date(data.openedAt).toLocaleString('en-PH', { timeZone: 'Asia/Manila' }) : 'Opening not recorded'
+            if (!printProcurementWorksheet(`${isSmallValue ? 'Abstract of Quotations' : 'Abstract of Bids'} — ${data.referenceNo}`,
+              [['Project', data.title], ['Approved budget', peso(data.abc)], ['Opening (Philippine time)', opened], ['Opened by', data.openedByName],
+                ['Witnesses', data.witnesses.map((row) => [row.representative, row.organization].filter(Boolean).join(' · ')).join('\n') || 'None recorded']],
+              ['Bidder / respondent', 'Bid or quotation price', 'Rating', 'Status'],
+              data.entries.map((row) => [row.bidderName ?? row.blindLabel, row.totalBidPrice == null ? 'Sealed' : peso(row.totalBidPrice), row.rating, row.status]),
+              ['Prepared by', 'BAC reviewer', 'Witness'])) setError('Allow pop-ups for this site to open the print view.')
+          }}>Print abstract</Button>
 
           <h4 className="mt-5 text-[13px] font-semibold text-navy">Witnesses (Sec. 43)</h4>
           {data.witnesses.length === 0 ? (
@@ -521,6 +531,15 @@ export default function RfqManagement() {
                     <td className="px-4 py-3">
                       <div className="flex min-w-[12rem] flex-wrap items-center gap-1.5">
                         <Button size="table" variant="secondary" onClick={() => setHistoryFor(rfq)}>History / next action</Button>
+                        {canPublish && rfq.modeKey === 'smallValueProcurement' && <Button size="table" variant="secondary" onClick={() => {
+                          const closing = rfq.closingDate ? new Date(rfq.closingDate).toLocaleString('en-PH', { timeZone: 'Asia/Manila' }) : null
+                          if (!printProcurementWorksheet(`Request for Quotation — ${rfq.referenceNo}`,
+                            [['Project', rfq.title], ['Status', RFQ_STATUS_LABELS[rfq.status]], ['Approved budget', peso(rfq.abc)], ['Submission deadline (Philippine time)', closing],
+                              ['Submission venue', rfq.openingVenue], ['Contact', [rfq.procurementContactPerson, rfq.procurementContactEmail].filter(Boolean).join(' · ')],
+                              ['Specifications and delivery terms', rfq.svpTechnicalSpecifications], ['Eligibility documents', rfq.requiredSupplierDocuments]],
+                            ['Item', 'Specifications', 'Quoted price'], (rfq.technicalSpecifications ?? []).map((item) => [item.description, item.specifications, null]),
+                            ['BAC Secretariat', 'Supplier representative', 'Date'])) setActionError('Allow pop-ups for this site to open the print view.')
+                        }}>Print RFQ working copy</Button>}
                         <Button size="table" variant="secondary" onClick={() => setScheduleFor(rfq)}>Schedule / criteria</Button>
                         <InlineAiCopilot
                           scopeContext="rfq"

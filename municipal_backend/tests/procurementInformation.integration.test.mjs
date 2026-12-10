@@ -197,8 +197,12 @@ test("procurement information persists through planning, requisition, bidding an
     const reference = crypto.randomUUID(), ticket = crypto.randomBytes(32).toString("hex");
     await OtpChallenge.create({ reference, purpose: "bidSubmission", codeHash: "test-fixture", deliveredTo: supplier.email, userId: supplier.id, expiresAt: new Date(Date.now() + 600000), consumedAt: new Date(), ticketHash: crypto.createHash("sha256").update(ticket).digest("hex"), ticketExpiresAt: new Date(Date.now() + 600000), contextRef: "rfq", contextId: rfq.id });
     const buffer = Buffer.from("%PDF-1.4\nTest signed document\n%%EOF");
-    bid = await call(bidding.submitBid, supplier, { id: rfq.id }, { totalBidPrice: 900, reference, ticket, bidSecurityForm: "securingDeclaration" }, { files: { signedBidDocument: [{ buffer, mimetype: "application/pdf", originalname: "signed-test.pdf", size: buffer.length }] } });
+    const signedFile = { buffer, mimetype: "application/pdf", originalname: "signed-test.pdf", size: buffer.length };
+    bid = await call(bidding.submitBid, supplier, { id: rfq.id }, { totalBidPrice: 900, reference, ticket, bidSecurityForm: "securingDeclaration" }, { files: {
+      signedBidDocument: [signedFile], beneficialOwnershipDeclaration: [{ ...signedFile, originalname: "ownership-test.pdf" }],
+    } });
     assert.equal(await m.Document.count({ where: { entityRef: "bid", entityId: bid.id, docType: "signedBidDocument" } }), 1);
+    assert.equal(await m.Document.count({ where: { entityRef: "bid", entityId: bid.id, docType: "beneficialOwnershipDeclaration" } }), 1);
     const sealed = await call(bidding.listBidsForRfq, member, { id: rfq.id });
     assert.equal(sealed.blind, true); assert.equal(sealed.bids[0].vendorId, null); assert.deepEqual(sealed.bids[0].evidence, []);
     const access = await documentApi.accessFor({ currentUser: member, permissions: new Set(permissions) }, "bid", bid.id);
@@ -218,11 +222,17 @@ test("procurement information persists through planning, requisition, bidding an
     assert.equal((await m.Evaluation.findOne({ where: { bidId: bid.id } })).failureReason, "none");
     await call(evaluation.closeEvaluation, chair, { id: rfq.id }, attendance);
     await assert.rejects(call(bidding.submitPostQualification, member, { bidId: bid.id }, { result: "passed", checklist: { legal: "ok", technical: "notApplicable", financial: "ok" } }), /mandatory checks/);
-    await call(bidding.submitPostQualification, member, { bidId: bid.id }, { result: "passed", checklist: { legal: "ok", technical: "ok", financial: "ok" } });
+    const passed = { result: "passed", checklist: { legal: "ok", technical: "ok", financial: "ok" } };
+    await assert.rejects(call(bidding.submitPostQualification, member, { bidId: bid.id }, passed), /beneficial ownership declaration/);
+    await call(bidding.submitPostQualification, member, { bidId: bid.id }, { ...passed, ownershipDeclarationReviewed: true });
     const reopened = await call(bidding.listBidsForRfq, chair, { id: rfq.id });
-    assert.equal(reopened.bids[0].postQualifications[0].result, "passed"); assert.equal(reopened.bids[0].evidence[0].docType, "signedBidDocument");
+    assert.equal(reopened.bids[0].postQualifications[0].result, "passed");
+    const ownership = reopened.bids[0].evidence.find((row) => row.docType === "beneficialOwnershipDeclaration");
+    assert.ok(ownership?.checksum);
+    assert.deepEqual((await m.PostQualification.findOne({ where: { bidId: bid.id } })).checklist.beneficialOwnership, { documentId: ownership.id, checksum: ownership.checksum, reviewed: true });
+    const signed = reopened.bids[0].evidence.find((row) => row.docType === "signedBidDocument");
     const headers = {}; let downloaded;
-    await documentApi.downloadDocument({ currentUser: member, permissions: new Set(permissions), params: { id: reopened.bids[0].evidence[0].id } }, { setHeader(key, value) { headers[key] = value; }, send(value) { downloaded = value; } });
+    await documentApi.downloadDocument({ currentUser: member, permissions: new Set(permissions), params: { id: signed.id } }, { setHeader(key, value) { headers[key] = value; }, send(value) { downloaded = value; } });
     assert.deepEqual(downloaded, Buffer.from("%PDF-1.4\nTest signed document\n%%EOF")); assert.equal(headers["X-Content-Type-Options"], "nosniff");
     award = await call(bidding.recommendAward, chair, { bidId: bid.id }, { ...attendance, resolutionNo: "QA-BAC-001" });
     await assert.rejects(call(bidding.recordAwardReceipt, secretariat, { id: award.id }, { supplierReceivedAt: new Date().toISOString().slice(0, 10) }), /Issue the approved/);
@@ -282,6 +292,100 @@ test("procurement information persists through planning, requisition, bidding an
     assert.equal((await m.Payment.findByPk(voucher.id)).reference, null);
     assert.equal((await m.Contract.findByPk(draft.id)).status, "completed");
     assert.equal((await m.Invoice.findByPk(invoice.id)).status, "paid");
+    assert.equal((await verifyChain()).intact, true);
+  });
+
+  await t.test("demo bid envelopes submit together, remain confidential by stage, and require financial verification", async () => {
+    const { BID_ENVELOPE_ENTITY, TECHNICAL_ENVELOPE, FINANCIAL_ENVELOPE } = await import("../services/bidEnvelopes.js");
+    process.env.BUDGETPRO_DEMO_BID_ENVELOPES = "true";
+    process.env.BUDGETPRO_DEMO_BID_KEY = crypto.randomBytes(32).toString("hex");
+    const future = new Date(Date.now() + 600_000);
+    const opportunity = await m.Rfq.create({ referenceNo: "ITB-ENVELOPES-QA", title: "Demo envelopes", abc: 2000, category: "goods",
+      closingDate: future, openingDate: future, procurementModeId: mode.id, status: "published", twgRequired: false });
+    const vendor = await m.Vendor.findOne({ where: { userId: supplier.id } });
+    const otherSupplier = await user("vendor", "sealed");
+    const otherVendor = await m.Vendor.create({ businessName: "Another synthetic bidder", userId: otherSupplier.id, registrationStatus: "verified" });
+    const expiry = `${year + 1}-12-31`;
+    const membership = (vendor, value) => call(vendorApi.updatePhilgepsMembership, chair, { id: vendor.id }, {
+      philgepsMembership: value, philgepsRegistrationNo: `QA-DEMO-${vendor.id}`, philgepsExpiry: expiry,
+    });
+    assert.equal((await membership(vendor, "red")).philgepsExpiry, null);
+    assert.equal((await call(vendorApi.getMyVendorProfile, supplier)).philgepsMembership, "red");
+
+    const upload = (name, text) => {
+      const buffer = Buffer.from(`%PDF-1.4\n${text}\n%%EOF`);
+      return { buffer, mimetype: "application/pdf", originalname: name, size: buffer.length };
+    };
+    const technical = upload("a-technical.pdf", "Synthetic technical bundle");
+    const financial = upload("b-financial.pdf", "Synthetic financial bundle");
+    const files = { technicalEnvelope: [technical], financialEnvelope: [financial] };
+    const params = { id: opportunity.id };
+    const submission = (user, body, files) => call(bidding.submitBid, user, params, { totalBidPrice: 900, ...body }, { files });
+    await assert.rejects(call(bidding.requestBidSubmissionCode, supplier, params), /Platinum/);
+    await assert.rejects(submission(supplier, {}, files), /Platinum/);
+    await membership(vendor, "platinum");
+    await membership(otherVendor, "platinum");
+    await assert.rejects(submission(supplier, {}, { technicalEnvelope: [technical] }), /both the Technical and Financial/);
+    assert.equal(await m.Bid.count({ where: { rfqId: opportunity.id } }), 0);
+
+    const bidTicket = async (user) => {
+      const reference = crypto.randomUUID(), ticket = crypto.randomBytes(32).toString("hex");
+      await OtpChallenge.create({ reference, purpose: "bidSubmission", codeHash: "test-fixture", deliveredTo: user.email, userId: user.id,
+        expiresAt: future, consumedAt: new Date(), ticketHash: crypto.createHash("sha256").update(ticket).digest("hex"),
+        ticketExpiresAt: future, contextRef: "rfq", contextId: opportunity.id });
+      return { reference, ticket };
+    };
+    const accepted = await submission(supplier, await bidTicket(supplier), files);
+    const receipt = await m.Notification.findOne({ where: { recipientId: supplier.id, type: "bid.received", refId: accepted.id } });
+    assert.match(receipt?.body ?? "", new RegExp(`DEMO-BID-${accepted.id}`));
+    assert.equal(await m.Notification.count({ where: { recipientId: otherSupplier.id, type: "bid.received" } }), 0);
+    const failed = await submission(otherSupplier, await bidTicket(otherSupplier), files);
+    assert.equal(accepted.receipt, `DEMO-BID-${accepted.id}`);
+    const records = await call(bidding.listMyBidEnvelopes, supplier);
+    assert.deepEqual(records.map((entry) => entry.id), [accepted.id]);
+    const docs = await m.Document.findAll({ where: { entityRef: BID_ENVELOPE_ENTITY, entityId: accepted.id } });
+    assert.equal(docs.length, 2);
+    assert.equal(docs[0].uploadedAt.getTime(), docs[1].uploadedAt.getTime());
+    assert.equal(docs.some((row) => row.content.includes(technical.buffer) || row.content.includes(financial.buffer)), false);
+    const financeFile = docs.find((row) => row.docType === FINANCIAL_ENVELOPE);
+
+    const download = async (user, roleGrants, id) => {
+      let response, status = 200;
+      await documentApi.downloadDocument({ currentUser: user, permissions: new Set(roleGrants), params: { id }, ip: "127.0.0.1" }, {
+        setHeader() {}, status(code) { status = code; return this; }, json(value) { response = value; }, send(value) { response = value; },
+      });
+      return { response, status };
+    };
+    assert.equal((await download(member, ["bidding.evaluate"], financeFile.id)).status, 403);
+    assert.equal((await download(otherSupplier, ["bidding.submitBid"], financeFile.id)).status, 403);
+    assert.deepEqual((await download(supplier, ["bidding.submitBid"], financeFile.id)).response, financial.buffer);
+    assert.ok((await call(bidding.listBidsForRfq, member, params)).bids.every((entry) => !entry.envelopes.length && entry.totalBidPrice === null));
+
+    const elapsed = new Date(Date.now() - 60_000);
+    await opportunity.update({ closingDate: elapsed, openingDate: elapsed });
+    await assert.rejects(submission(supplier, {}, files), /deadline/);
+    await call(bidding.closeRfq, secretariat, params);
+    await call(bidding.openBids, secretariat, params);
+    const opened = (await call(bidding.listBidsForRfq, member, params)).bids.find((entry) => entry.id === accepted.id);
+    assert.deepEqual(opened.envelopes.map((file) => file.docType), [TECHNICAL_ENVELOPE]);
+    assert.deepEqual((await download(member, ["bidding.evaluate"], opened.envelopes[0].id)).response, technical.buffer);
+    assert.equal((await download(member, ["bidding.evaluate"], financeFile.id)).status, 403);
+    const checks = Object.fromEntries(COMPLIANCE_REQUIREMENTS.goods.map((row) => [row.key, "compliant"]));
+    await call(evaluation.submitEvaluation, member, { bidId: accepted.id }, { noConflictDeclared: true, criteriaBreakdown: checks,
+      verdict: "passed", recommendation: "Open the financial proposal." });
+    await call(evaluation.submitEvaluation, member, { bidId: failed.id }, { noConflictDeclared: true, criteriaBreakdown: checks,
+      verdict: "failed", remarks: "Missing required specification.", failureReason: "technicalSpecification", recommendation: "Reject the technical proposal." });
+    await call(evaluation.closeEvaluation, chair, params, attendance);
+    const evaluated = (await call(bidding.listBidsForRfq, member, params)).bids;
+    assert.equal(evaluated.find((entry) => entry.id === accepted.id).envelopes.length, 2);
+    assert.deepEqual(evaluated.find((entry) => entry.id === failed.id).envelopes.map((file) => file.docType), [TECHNICAL_ENVELOPE]);
+    const failedFinance = await m.Document.findOne({ where: { entityRef: BID_ENVELOPE_ENTITY, entityId: failed.id, docType: FINANCIAL_ENVELOPE } });
+    assert.equal((await download(member, ["bidding.evaluate"], failedFinance.id)).status, 403);
+    assert.equal((await download(twg, ["bidding.technicalInput"], financeFile.id)).status, 403);
+    assert.deepEqual((await download(member, ["bidding.evaluate"], financeFile.id)).response, financial.buffer);
+    const passed = { result: "passed", checklist: { legal: "ok", technical: "ok", financial: "ok" } };
+    await assert.rejects(call(bidding.submitPostQualification, member, { bidId: accepted.id }, passed), /signed financial envelope/);
+    assert.equal((await call(bidding.submitPostQualification, member, { bidId: accepted.id }, { ...passed, financialEnvelopeReviewed: true })).result, "passed");
     assert.equal((await verifyChain()).intact, true);
   });
 });

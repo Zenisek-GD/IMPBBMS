@@ -7,6 +7,8 @@ export const logout = () => apiClient.post('/auth/logout').then((res) => res.dat
 
 export const fetchCurrentUser = () => apiClient.get('/auth/me').then((res) => res.data)
 
+export const recordSessionActivity = () => apiClient.post('/auth/activity').then((res) => res.data)
+
 // ── Password reset (forgotten) ───────────────────────────────────────────────
 // Three calls: ask for a code, submit the code for a one-time ticket, then set
 // the new password with that ticket. The password is only ever sent on the last

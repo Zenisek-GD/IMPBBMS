@@ -20,10 +20,10 @@ const extensionOf = (filename) => {
   return index === -1 ? "" : filename.slice(index).toLowerCase();
 };
 
-export const upload = multer({
+export const documentUpload = ({ files = 2 } = {}) => multer({
   storage: multer.memoryStorage(),
   // Accommodate up to 10 Market Scoping metadata fields plus file parts while keeping strict size/count bounds.
-  limits: { fileSize: MAX_FILE_BYTES, files: 2, fields: 16, parts: 20, fieldSize: 2048, fieldNameSize: 100 },
+  limits: { fileSize: MAX_FILE_BYTES, files, fields: 16, parts: 20, fieldSize: 2048, fieldNameSize: 100 },
   fileFilter: (req, file, callback) => {
     const permitted = ALLOWED_TYPES[file.mimetype];
     if (!permitted) {
@@ -37,6 +37,8 @@ export const upload = multer({
     callback(null, true);
   },
 });
+
+export const upload = documentUpload();
 
 export const checksumOf = (buffer) =>
   crypto.createHash("sha256").update(buffer).digest("hex");

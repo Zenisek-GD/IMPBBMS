@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react'
 import { useAuth } from '../context/useAuth'
 import { fetchPublicBranding } from '../api/settings'
+import { SYSTEM_NAME } from '../config/branding'
 
 // Landing page for every role whose real dashboard hasn't been built yet
 // (see src/config/roleLanding.js). Not wrapped in AppShell since there's no
 // real nav config for these roles until their Figma screens are pulled.
 export default function ComingSoon() {
   const { user, logout } = useAuth()
-  const [systemName, setSystemName] = useState('ProcureNance')
+  const [systemName, setSystemName] = useState(SYSTEM_NAME)
 
   useEffect(() => {
     let cancelled = false

@@ -9,6 +9,7 @@ import { Permission } from "../models/permissionModel.js";
 export const NOTIFICATION_EVENTS = {
   RFQ_PUBLISHED: "rfq.published",
   RFQ_WITHDRAWN: "rfq.withdrawn",
+  BID_RECEIVED: "bid.received",
   BID_RESULT: "bid.result",
   AWARD_ISSUED: "award.issued",
   AWARD_RECOMMENDED: "award.recommended",
@@ -27,6 +28,8 @@ export const NOTIFICATION_EVENTS = {
   PR_APPROVED: "pr.approved",
   PAYMENT_STATUS: "payment.status",
   DELIVERY_ACCEPTED: "delivery.accepted",
+  DELIVERY_REPORTED: "delivery.reported",
+  DELIVERY_OVERDUE: "delivery.overdue",
   CONTRACT_READY: "contract.ready",
 
   // The planning and budget calendar. These are the handoffs between offices
@@ -54,6 +57,22 @@ export const NOTIFICATION_EVENTS = {
   MARKET_SCOPING_COMPLETED: "marketScoping.completed",
 };
 
+const inboxListeners = new Map();
+
+export const subscribeToInbox = (recipientId, listener) => {
+  let listeners = inboxListeners.get(recipientId);
+  if (!listeners) inboxListeners.set(recipientId, listeners = new Set());
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+    if (!listeners.size) inboxListeners.delete(recipientId);
+  };
+};
+
+export const signalInboxChange = (recipientId) => {
+  for (const listener of inboxListeners.get(recipientId) ?? []) listener();
+};
+
 // Notifications are best-effort: a delivery failure must never roll back or
 // break the business action that triggered it.
 const safely = async (label, fn) => {
@@ -65,12 +84,12 @@ const safely = async (label, fn) => {
   }
 };
 
-export const notifyUsers = (userIds, payload) =>
-  safely("notifyUsers", async () => {
+export const notifyUsers = (userIds, payload, { transaction } = {}) => {
+  const create = async () => {
     const unique = [...new Set(userIds.filter(Boolean))];
     if (unique.length === 0) return [];
 
-    return Notification.bulkCreate(
+    const created = await Notification.bulkCreate(
       unique.map((recipientId) => ({
         recipientId,
         type: payload.type,
@@ -80,9 +99,16 @@ export const notifyUsers = (userIds, payload) =>
         refEntity: payload.refEntity ?? null,
         refId: payload.refId ?? null,
         severity: payload.severity ?? "info",
-      }))
+      })),
+      { transaction }
     );
-  });
+    const signal = () => unique.forEach(signalInboxChange);
+    if (transaction) transaction.afterCommit(signal);
+    else signal();
+    return created;
+  };
+  return transaction ? create() : safely("notifyUsers", create);
+};
 
 // Fan out to everyone holding a permission — used when the recipient is a
 // function ("whoever can certify funds"), not a specific person.

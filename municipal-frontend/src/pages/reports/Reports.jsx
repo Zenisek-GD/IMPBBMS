@@ -12,7 +12,7 @@ import FiscalYearFilter from '../../components/ui/FiscalYearFilter'
 import fontFaces from '../../styles/fonts.css?inline'
 
 const fieldClass = 'min-h-11 w-full rounded-md border border-border-muted bg-surface px-3 py-2 text-[13px] text-text-primary focus:border-accent focus:outline-none'
-const FILTER_LABELS = { year: 'Year', category: 'Procurement category', method: 'Procurement method', status: 'Status', department: 'Office / department', bidder: 'Bidder', action: 'BAC action', attempt: 'Procurement attempt', outcome: 'Outcome' }
+const FILTER_LABELS = { year: 'Year', category: 'Procurement category', method: 'Procurement method', status: 'Status', department: 'Office / department', bidder: 'Bidder', action: 'BAC action', attempt: 'Procurement attempt', outcome: 'Outcome', planStage: 'Plan stage' }
 const label = (value) => String(value ?? '').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/^./, (letter) => letter.toUpperCase())
 const display = (value, column) => {
   if (value == null || value === '') return '—'
@@ -33,7 +33,7 @@ async function buildPrintDocument(printWindow, report, user, filters) {
   doc.body.replaceChildren()
   const style = doc.createElement('style')
   style.textContent = `${fontFaces}
-    @page{size:landscape;margin:12mm}
+    @page{size:${report.officialForm ? 'A3 ' : ''}landscape;margin:12mm}
     body{font-family:Inter,"Segoe UI",sans-serif;color:#172b4d;font-size:0.9rem;font-weight:450;line-height:1.55;letter-spacing:-0.011em;font-optical-sizing:auto}
     h1{font-size:clamp(2rem,5vw,2.5rem);font-weight:700;line-height:1.08;letter-spacing:-0.025em}
     table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
@@ -45,8 +45,9 @@ async function buildPrintDocument(printWindow, report, user, filters) {
   `
   doc.head.append(style)
   const addText = (tag, text, parent = doc.body) => { const node = doc.createElement(tag); node.textContent = text; parent.append(node); return node }
-  addText('p', 'Municipal Procurement and Bidding Management System')
+  addText('p', 'BUDGETPRO · Municipal Procurement and Bidding Management System')
   addText('h1', report.title)
+  if (report.officialForm) addText('p', 'Working copy for transfer to the official GPPB form. Verify the plan stage and fill any unrecorded fields before submission.')
   addText('p', `Generated ${new Date(report.generatedAt).toLocaleString('en-PH', { timeZone: 'Asia/Manila' })} (Asia/Manila) · Prepared by ${user?.name || 'Authorized user'} · ${report.total} records`)
   const active = Object.entries(filters).filter(([key, value]) => value && !['sort', 'direction', 'page', 'pageSize'].includes(key))
   addText('p', active.length ? `Filters: ${active.map(([key, value]) => `${FILTER_LABELS[key] || label(key)}: ${value}`).join(' · ')}` : 'Filters: All authorized records')
@@ -178,6 +179,9 @@ export default function Reports() {
         {!selected && <p role="alert" className="text-sm text-danger">This report is unavailable for your current permissions. Select an available report.</p>}
         {selected && <section className="overflow-hidden rounded-lg border border-border-muted bg-surface" aria-busy={displayLoading}>
           <div className="flex items-center gap-2 border-b border-border-muted px-4 py-3"><FileText size={17} className="text-navy" /><h2 className="font-semibold text-navy">{selected.title}</h2><span className="ml-auto text-xs text-text-secondary">{fiscalYear === 'all' ? 'All fiscal years (combined)' : `FY ${fiscalYear}`}</span></div>
+          {selected.officialForm && <p className="border-b border-border-muted px-4 py-3 text-sm text-text-secondary">
+            Use the recorded fields to prepare the official submission. <a className="font-semibold text-accent underline" href={selected.officialForm} target="_blank" rel="noreferrer">Open the official GPPB form</a>.
+          </p>}
           {displayLoading ? <p role="status" className="p-5 text-sm text-text-secondary">Loading report…</p> : currentData?.key === selected.key && <>
             <div className="overflow-x-auto">
               <table className="w-full text-left text-[12px]">

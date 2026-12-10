@@ -20,6 +20,7 @@ import {
 } from 'lucide-react'
 import { useAuth } from '../../context/useAuth'
 import { landingRouteForRole } from '../../config/roleLanding'
+import { SYSTEM_NAME } from '../../config/branding'
 import ThemeToggle from '../ui/ThemeToggle'
 import BrandMark from '../brand/BrandMark'
 
@@ -309,14 +310,14 @@ export default function PublicHeader({ lguName, systemName, overHero = true }) {
               onClick={() => handleDrawerNavigation('/')}
               className="group flex min-h-11 min-w-0 items-center gap-2.5 active:opacity-85 md:min-h-0"
             >
-              <BrandMark priority className="size-8 shrink-0 -translate-y-px sm:size-9" alt="" />
+              <BrandMark priority transparent className="size-8 shrink-0 -translate-y-px sm:size-9" alt="" />
               <div className="min-w-0">
                 <p
                   className={`truncate text-[15px] leading-tight font-semibold tracking-[-0.015em] transition-colors sm:text-[15.5px] ${
                     isGlassOverDark ? 'text-white' : 'text-navy'
                   }`}
                 >
-                  {systemName || 'ProcureNance'}
+                  {systemName || SYSTEM_NAME}
                 </p>
                 <p
                   className={`truncate text-[10.5px] leading-tight font-medium transition-colors sm:text-[11px] ${
@@ -487,10 +488,10 @@ export default function PublicHeader({ lguName, systemName, overHero = true }) {
             />
             <div className="relative z-10 flex items-center justify-between gap-2">
               <div className="flex min-w-0 items-center gap-2.5">
-                <BrandMark className="size-8 shrink-0" alt="" />
+                <BrandMark transparent className="size-8 shrink-0" alt="" />
                 <div className="min-w-0">
                   <p className="truncate text-[15.5px] leading-tight font-semibold tracking-[-0.015em] text-white">
-                    {systemName || 'ProcureNance'}
+                    {systemName || SYSTEM_NAME}
                   </p>
                   <p className="truncate text-[11px] font-medium text-emerald-100/80">
                     {shortLocation}

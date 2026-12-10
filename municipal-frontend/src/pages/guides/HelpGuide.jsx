@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useState } from 'react'
+import { Navigate } from 'react-router-dom'
 import {
   ArrowLeft,
   ArrowRight,
@@ -14,6 +15,7 @@ import {
 import DashboardPage from '../../components/ui/DashboardPage'
 import Modal from '../../components/ui/Modal'
 import { useAuth } from '../../context/useAuth'
+import { landingRouteForRole } from '../../config/roleLanding'
 import { ALL_GUIDES, GUIDE_PHASES } from './guideCatalog'
 
 const PROGRESS_KEY = 'help-guide-watched-v2'
@@ -377,5 +379,6 @@ function HelpGuideContent({ userId }) {
 
 export default function HelpGuide() {
   const { user } = useAuth()
+  if (user?.role === 'vendor') return <Navigate to={landingRouteForRole(user.role)} replace />
   return <HelpGuideContent key={user?.id ?? 'account'} userId={user?.id} />
 }

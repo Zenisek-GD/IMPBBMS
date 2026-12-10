@@ -1,5 +1,6 @@
 import { useMemo, useRef } from 'react'
 import { Printer, FileText } from 'lucide-react'
+import { SYSTEM_NAME, SYSTEM_TITLE } from '../../config/branding'
 import Modal from '../ui/Modal'
 import Button from '../ui/Button'
 
@@ -145,7 +146,7 @@ function buildMemoHtml({
 
   const disclaimer =
     brief?.advisoryDisclaimer ||
-    'Advisory Decision Support only. Figures are computed deterministically by ProcureNance and interpretations are grounded in indexed RA 12009 IRR and LGC provisions. Final approvals, evaluations, and awards remain strictly with authorized municipal officers.'
+    `Advisory Decision Support only. Figures are computed deterministically by ${SYSTEM_NAME} and interpretations are grounded in indexed RA 12009 IRR and LGC provisions. Final approvals, evaluations, and awards remain strictly with authorized municipal officers.`
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -194,7 +195,7 @@ function buildMemoHtml({
 <body>
   <div class="header">
     <div class="rep">Republic of the Philippines · Province of Oriental Mindoro</div>
-    <div class="lgu">Municipality of Roxas — ProcureNance Integrated Procurement &amp; Budget System</div>
+    <div class="lgu">Municipality of Roxas — ${escapeHtml(SYSTEM_TITLE)}</div>
     <div class="doc">EXECUTIVE COMPLIANCE &amp; DECISION SUPPORT MEMORANDUM</div>
   </div>
 

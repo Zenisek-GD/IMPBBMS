@@ -3,11 +3,14 @@ import { useNavigate } from 'react-router-dom'
 import { advanceAuthEpoch } from '../api/client'
 import * as authApi from '../api/auth'
 import { AuthContext } from './auth-context'
-import { apiClient } from '../api/client'
 
 const EXPIRY_WARNING_MS = 2 * 60 * 1000
+const ACTIVITY_INTERVAL_MS = 15_000
+const ACTIVITY_EVENTS = ['pointerdown', 'keydown', 'wheel', 'touchmove', 'input']
 const expiryMessage = (minutes) =>
-  'Your session has expired after ' + ([15, 30, 45, 60, 120].includes(minutes) ? minutes : 30) + ' minutes. Please log in again.'
+  `Your session expired after ${[15, 30, 45, 60, 120].includes(minutes) ? minutes : 30} minutes of inactivity. Please log in again.`
+const reachedDeadline = (user) => user &&
+  (Date.now() >= user.sessionDeadline || performance.now() >= user.sessionMonotonicDeadline)
 
 export function AuthProvider({ children }) {
   const [user, setUserState] = useState(null)
@@ -17,11 +20,20 @@ export function AuthProvider({ children }) {
   const current = useRef(null)
   const generation = useRef(0)
   const logoutPending = useRef(null)
+  const activityPending = useRef(null)
   const warningAcknowledgedFor = useRef(null)
+  const userId = user?.id
   const navigate = useNavigate()
 
   const setUser = useCallback((value) => {
-    const next = typeof value === 'function' ? value(current.current) : value
+    const previous = current.current
+    let next = typeof value === 'function' ? value(previous) : value
+    // A slower status check may have read the session just before a renewal.
+    if (next && previous && next.id === previous.id && next.sessionStartedAt === previous.sessionStartedAt &&
+      next.loginSessionExpiresAt < previous.loginSessionExpiresAt) {
+      const { loginSessionExpiresAt, sessionDeadline, sessionMonotonicDeadline } = previous
+      next = { ...next, loginSessionExpiresAt, sessionDeadline, sessionMonotonicDeadline }
+    }
     if (next?.sessionDeadline) {
       try { sessionStorage.setItem('auth.lastDeadline', String(next.sessionDeadline)) } catch { /* storage unavailable */ }
       try { sessionStorage.setItem('auth.lastSessionDurationMinutes', String(next.sessionDurationMinutes ?? 30)) } catch { /* storage unavailable */ }
@@ -46,11 +58,29 @@ export function AuthProvider({ children }) {
 
   const expireSession = useCallback(() => {
     if (!current.current) return
-    clearSession(expiryMessage(current.current.sessionDurationMinutes), true)
-    // Ask the server to observe expiration. Its issued deadline is authoritative;
-    // a client clock or countdown never controls server validity.
-    authApi.fetchCurrentUser().catch(() => {})
+    clearSession(expiryMessage(current.current.sessionDurationMinutes))
   }, [clearSession])
+
+  const renewSession = useCallback(() => {
+    const version = generation.current
+    if (!current.current) return Promise.resolve(false)
+    if (activityPending.current?.version === version) return activityPending.current.request
+    const request = authApi.recordSessionActivity()
+      .then((result) => {
+        const active = current.current
+        if (version !== generation.current || !active || !Number.isFinite(result?.loginSessionExpiresAt) ||
+          result.sessionStartedAt !== active.sessionStartedAt) return false
+        setUser({ ...active, ...result })
+        setSessionWarning(false)
+        return true
+      })
+      .catch(() => false)
+      .finally(() => {
+        if (activityPending.current?.request === request) activityPending.current = null
+      })
+    activityPending.current = { version, request }
+    return request
+  }, [setUser])
 
   useEffect(() => {
     let cancelled = false
@@ -75,8 +105,9 @@ export function AuthProvider({ children }) {
     const unauthorized = (event) => {
       if (!current.current && event.detail?.code !== 'SESSION_EXPIRED') return
       const expired = event.detail?.code === 'SESSION_EXPIRED' ||
-        (current.current && Date.now() >= current.current.sessionDeadline)
-      clearSession(expired ? expiryMessage(current.current?.sessionDurationMinutes) : (event.detail?.message || 'Please log in again.'))
+        reachedDeadline(current.current)
+      const message = event.detail?.code === 'SESSION_EXPIRED' ? event.detail.message : ''
+      clearSession(expired ? (message || expiryMessage(current.current?.sessionDurationMinutes)) : (event.detail?.message || 'Please log in again.'))
     }
     const enrollmentRequired = () => {
       if (current.current) setUser((previous) => ({ ...previous, mfaEnrollmentRequired: true }))
@@ -99,20 +130,28 @@ export function AuthProvider({ children }) {
   }, [clearSession, navigate, setUser])
 
   useEffect(() => {
-    if (!user) return
+    if (!userId) return
     let checking = false
     let cancelled = false
     const version = generation.current
+    const revalidate = async () => {
+      if (!current.current || checking) return
+      checking = true
+      try {
+        const result = await authApi.fetchCurrentUser()
+        if (!cancelled && version === generation.current && current.current) setUser(result)
+      } catch {
+        if (!cancelled && version === generation.current && reachedDeadline(current.current)) expireSession()
+      } finally { checking = false }
+    }
     const checkDeadline = () => {
       const active = current.current
-      if (active && (Date.now() >= active.sessionDeadline ||
-        performance.now() >= active.sessionMonotonicDeadline)) {
-        expireSession()
+      if (reachedDeadline(active)) {
+        // Another tab can renew the same session while this tab is suspended.
+        // Verify the stored deadline before signing out on a local estimate.
+        revalidate()
         return
       }
-      // This warning is presentation only.  The deadline remains signed in the
-      // server session and the button below rechecks it with /auth/me; neither
-      // a browser clock nor a modal can prolong an authenticated run.
       if (active) {
         const deadlineKey = active.loginSessionExpiresAt
         setSessionWarning(
@@ -120,16 +159,6 @@ export function AuthProvider({ children }) {
           warningAcknowledgedFor.current !== deadlineKey
         )
       }
-    }
-    const revalidate = async () => {
-      checkDeadline()
-      if (!current.current || checking) return
-      checking = true
-      try {
-        const result = await authApi.fetchCurrentUser()
-        if (!cancelled && version === generation.current && current.current) setUser(result)
-      } catch { /* the interceptor handles invalid sessions; offline time still counts */ }
-      finally { checking = false }
     }
     const wake = () => { if (document.visibilityState !== 'hidden') revalidate() }
     // Fast local redirect plus independent server checks, also on resume.
@@ -146,7 +175,34 @@ export function AuthProvider({ children }) {
       window.removeEventListener('pageshow', wake)
       document.removeEventListener('visibilitychange', wake)
     }
-  }, [user?.loginSessionExpiresAt, Boolean(user), expireSession, setUser]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [userId, expireSession, setUser])
+
+  useEffect(() => {
+    if (!userId) return
+    let timer
+    let nextReport = 0
+    let lastInteraction = 0
+    const report = () => {
+      timer = undefined
+      const now = performance.now()
+      // Skip queued input if the tab was suspended before sending it.
+      if (now - lastInteraction > 2 * ACTIVITY_INTERVAL_MS) return
+      nextReport = now + ACTIVITY_INTERVAL_MS
+      renewSession()
+    }
+    const onActivity = (event) => {
+      if (!event.isTrusted || document.hidden || event.target?.closest?.('#session-warning')) return
+      lastInteraction = performance.now()
+      if (timer !== undefined) return
+      if (lastInteraction >= nextReport) report()
+      else timer = setTimeout(report, nextReport - lastInteraction)
+    }
+    for (const event of ACTIVITY_EVENTS) window.addEventListener(event, onActivity, { capture: true, passive: true })
+    return () => {
+      clearTimeout(timer)
+      for (const event of ACTIVITY_EVENTS) window.removeEventListener(event, onActivity, true)
+    }
+  }, [userId, renewSession])
 
   useEffect(() => {
     // Hide protected DOM before a back/forward-cache snapshot, then revalidate
@@ -170,22 +226,6 @@ export function AuthProvider({ children }) {
       document.documentElement.style.visibility = ''
     }
   }, [setUser])
-
-  useEffect(() => {
-    if (!user) return
-    const interceptor = apiClient.interceptors.response.use(undefined, (error) => {
-      const path = error.config?.url ?? ''
-      // Incorrect passwords/codes have their own inline errors. Only a
-      // rejected workspace session should close the authenticated UI.
-      if (error.response?.status === 401 && (!path.startsWith('/auth/') || path === '/auth/me')) {
-        setUser(null)
-      } else if (error.response?.data?.code === 'MFA_ENROLLMENT_REQUIRED') {
-        setUser((current) => current ? { ...current, mfaEnrollmentRequired: true } : current)
-      }
-      return Promise.reject(error)
-    })
-    return () => apiClient.interceptors.response.eject(interceptor)
-  }, [user, setUser])
 
   const login = useCallback(async (email, password) => {
     await logoutPending.current?.catch(() => {})
@@ -213,19 +253,10 @@ export function AuthProvider({ children }) {
   }, [clearSession])
 
   const continueSession = useCallback(async () => {
-    // A visible warning must not offer a fake extension.  This confirms with
-    // the authoritative session endpoint that the current session is still
-    // valid and refreshes the clock correction returned by the server.
-    try {
-      const result = await authApi.fetchCurrentUser()
-      setUser(result)
-      warningAcknowledgedFor.current = result.loginSessionExpiresAt
-      setSessionWarning(false)
-      return true
-    } catch {
-      return false
-    }
-  }, [setUser])
+    const renewed = await renewSession()
+    if (renewed) warningAcknowledgedFor.current = null
+    return renewed
+  }, [renewSession])
 
   const dismissSessionWarning = useCallback(() => {
     warningAcknowledgedFor.current = current.current?.loginSessionExpiresAt ?? null

@@ -32,12 +32,18 @@ const LABELS = {
   participants: "BAC participants / position / attendance", quorum: "Quorum met", failureReason: "Failure reason", nextAction: "Next action",
   reviewer: "Reviewed by", legalBasis: "Policy reference", contract: "Contract number", completion: "Completion date", stage: "Stage",
   actor: "Responsible user", role: "Role", entity: "Module / record", summary: "Action details", sequence: "Audit sequence", hash: "Integrity hash",
+  description: "Project description and objective", unitSize: "Quantity and size", funds: "Source of funds", planStage: "Plan stage",
+  startQuarter: "Target start", completionQuarter: "Target completion", earlyProcurement: "Early Procurement Activity",
+  bidCriteria: "Bid evaluation criteria", strategy: "Procurement strategy or tools", conference: "Pre-procurement conference",
+  deliveryPeriod: "Delivery / implementation period", supportingDocuments: "Supporting documents",
 };
 const COMMON = ["reference", "project", "category", "method", "department", "year", "status", "attempt", "date"];
 const SOURCE_COLUMNS = {
   budget: ["reference", "project", "department", "year", "status", "fund", "expenseClass", "appropriated", "programmed", "allocated", "unallocated", "obligated", "grossExpenses", "supplierPaid", "taxesWithheld", "retention", "unpaid", "unexpended", "recognizedSavings"],
   procurement: [...COMMON, "abc", "outcome", "deadline", "opening"],
   plans: ["reference", "project", "department", "year", "category", "method", "status", "abc", "date"],
+  ppmp: ["reference", "project", "department", "planStage", "description", "category", "unitSize", "method", "conference", "startQuarter", "completionQuarter", "deliveryPeriod", "funds", "abc", "supportingDocuments", "remarks"],
+  consolidatedApp: ["reference", "project", "department", "planStage", "description", "method", "earlyProcurement", "bidCriteria", "startQuarter", "completionQuarter", "funds", "abc", "strategy", "remarks"],
   bids: [...COMMON, "bidder", "amount", "outcome"],
   evaluations: [...COMMON, "bidder", "evaluator", "score", "qualityScore", "financialScore", "combinedScore", "declaration", "declaredAt", "failureReason", "remarks"],
   twg: [...COMMON, "bidder", "evaluator", "recommendation", "declaration", "declaredAt", "requirements", "remarks"],
@@ -96,16 +102,33 @@ export async function loadReportRows(report, user, permissions) {
     const ledger = await buildLedger({ fiscalYear: "all" });
     return ledger.lines.map((line) => ({ ...line, reference: line.ordinanceNo, project: line.title, department: line.departmentName, year: line.fiscalYear }));
   }
-  if (source === "plans") {
+  if (["plans", "ppmp", "consolidatedApp"].includes(source)) {
     const scope = planScope(user, permissions);
     const where = {};
     if (scope.publishedOnly) where.status = { [Op.in]: ["approved", "locked"] };
+    if (source === "consolidatedApp") {
+      where.planStage = { [Op.in]: ["indicativeApp", "updatedIndicativeApp", "finalApp"] };
+      where.status = { [Op.notIn]: ["draft", "returned", "cancelled"] };
+      if (scope.publishedOnly) where.status = { [Op.in]: ["approved", "locked"] };
+    }
     if (scope.departmentId != null) {
       const ids = await getAccessibleDepartmentIds({ currentUser: user, permissions });
       where.implementingUnitId = departmentFilterValue(ids);
     }
     const entries = await AppEntry.findAll({ where, include: [{ model: Department, as: "implementingUnit" }, { model: Appropriation, as: "appropriation", attributes: ["fiscalYear"] }] });
-    return entries.map((entry) => ({ id: `plan-${entry.id}`, reference: entry.papCode || `APP-${entry.id}`, project: entry.projectTitle, department: entry.implementingUnit?.name || "", year: entry.appropriation?.fiscalYear ?? entry.fiscalYear, category: entry.category, method: entry.procurementMode, status: isFy2025HistoricalAward(entry) ? `${entry.recoveryImport.sourceStatus} (client reported)` : entry.status, abc: number(entry.abc), date: isFy2025HistoricalAward(entry) ? null : iso(entry.createdAt) }));
+    return entries.filter((entry) => source === "plans" || !isFy2025HistoricalAward(entry)).map((entry) => ({
+      id: `plan-${entry.id}`, reference: entry.papCode || `APP-${entry.id}`, project: entry.projectTitle, department: entry.implementingUnit?.name || "",
+      year: entry.appropriation?.fiscalYear ?? entry.fiscalYear, category: entry.category, method: entry.procurementMode,
+      status: isFy2025HistoricalAward(entry) ? `${entry.recoveryImport.sourceStatus} (client reported)` : entry.status,
+      abc: number(entry.abc), date: isFy2025HistoricalAward(entry) ? null : iso(entry.createdAt),
+      planStage: source === "ppmp" ? (entry.planCycle === "indicative" ? "Indicative PPMP" : "Final PPMP")
+        : { indicativeApp: "Indicative APP", updatedIndicativeApp: "Updated Indicative APP", finalApp: "Final APP" }[entry.planStage],
+      description: entry.description,
+      unitSize: [entry.quantity, entry.unit].filter((value) => value != null && value !== "").join(" "),
+      funds: entry.fundSource, startQuarter: entry.targetStartQuarter, completionQuarter: entry.targetCompletionQuarter,
+      earlyProcurement: entry.earlyProcurement == null ? null : entry.earlyProcurement ? "Yes" : "No",
+      bidCriteria: entry.bidEvaluationCriteria, strategy: entry.procurementStrategy, remarks: entry.justification,
+    }));
   }
   if (source === "audit") {
     const logs = await AuditLog.findAll({ attributes: ["id", "sequence", "recordedAt", "actorName", "actorRole", "actionType", "entityRef", "entityId", "outcome", "summary", "hash"], order: [["sequence", "DESC"]] });

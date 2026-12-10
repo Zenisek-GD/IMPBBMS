@@ -10,6 +10,7 @@ export const sessionSecurity = async (req, res, next) => {
   res.set("Pragma", "no-cache");
 
   if (!sessionExpired(req.session)) return next();
+  const duration = req.session.loginSessionDurationMinutes;
   const row = await LoginSession.findByPk(hashToken(req.sessionID));
   if (row && !row.endedAt) await expireStoredSession(row);
   await destroyLoginSession(req, res);
@@ -19,7 +20,7 @@ export const sessionSecurity = async (req, res, next) => {
     return next();
   }
   return res.status(401).json({
-    code: "SESSION_EXPIRED", message: sessionExpiredMessage(req.session?.loginSessionDurationMinutes),
+    code: "SESSION_EXPIRED", message: sessionExpiredMessage(duration),
   });
 };
 

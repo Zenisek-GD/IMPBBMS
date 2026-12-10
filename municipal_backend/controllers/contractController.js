@@ -18,13 +18,20 @@ import {
   requiredPerformanceSecurity,
   WARRANTY_SECURITY_RATE,
 } from "../models/securityModel.js";
-import { notifyUsers, notifyByPermission, NOTIFICATION_EVENTS } from "../services/notifier.js";
+import { notifyByPermission, notifyUsers, NOTIFICATION_EVENTS } from "../services/notifier.js";
 import { auditFromRequest, AUDIT_ACTIONS, withAuditTransaction } from "../services/auditLog.js";
 import { nextSequenceNo, withSequenceRetry } from "../services/sequenceNo.js";
 import { parseListParams, pageEnvelope, searchCondition } from "../services/listQuery.js";
 import { actorAudit, workflowError } from "../services/workflowSupport.js";
 import { missingOptionalValue, validDateOnly } from "../services/procurementInformation.js";
 import { archivedHistoricalIds, assertOperationalContract } from "../services/historicalAwards.js";
+import {
+  findSupplyDelivery, fulfillmentTypeOf, loadSupplyStages, supplyFiscalYear,
+  supplyAssignment, supplyRecipients, supplyTrackingPath,
+} from "../services/supplyWorkflow.js";
+import { resolveSupplyStageEmails } from "../services/supplyOverdueSweep.js";
+import { supplyTimeline } from "../services/supplyTimeline.js";
+import { SupplyStageEmail } from "../models/supplyStageEmailModel.js";
 
 const contractIncludes = {
   include: [
@@ -76,6 +83,9 @@ const serialize = (contract) => {
 
     deliveries: (contract.deliveries ?? []).map((delivery) => ({
       id: delivery.id,
+      fulfillmentType: fulfillmentTypeOf(delivery, contract.category),
+      deliveryReference: delivery.deliveryReference,
+      isPartial: delivery.isPartial,
       deliveredAt: delivery.deliveredAt,
       inspectedAt: delivery.inspectedAt,
       description: delivery.description,
@@ -88,7 +98,12 @@ const serialize = (contract) => {
 export const listContracts = async (req, res) => {
   const { status } = req.query;
   const where = { id: { [Op.notIn]: await archivedHistoricalIds("contractId") } };
-  const fundingScope = fundingYearCondition(req.query.fiscalYear);
+  if (req.query.contractId !== undefined) {
+    const id = Number(req.query.contractId);
+    if (!Number.isSafeInteger(id) || id < 1) throw workflowError("Enter a valid contract ID.", 400);
+    where.id[Op.eq] = id;
+  }
+  const fundingScope = fundingYearCondition(req.query.contractId === undefined ? req.query.fiscalYear : "all");
   if (fundingScope) where[Op.and] = [fundingScope];
   const canViewAll = req.permissions.has("contract.view");
   if (status && canViewAll) where.status = status;
@@ -505,9 +520,16 @@ export const issueNoticeToProceed = async (req, res) => {
 // ── Delivery ────────────────────────────────────────────────────────────────
 
 export const reportDelivery = async (req, res) => {
-  const { description, deliveredAt } = req.body;
+  const { description, deliveredAt, fulfillmentType: requestedType, isPartial } = req.body;
   if (deliveredAt != null && !Number.isFinite(new Date(deliveredAt).getTime())) return res.status(400).json({ message: "Enter a valid delivery date, or select None / N/A." });
-  const contract = await Contract.findByPk(req.params.id, contractIncludes);
+  if (description != null && (typeof description !== "string" || Buffer.byteLength(description, "utf8") > 65_535)) throw workflowError("Enter a valid delivery description.", 400);
+  if (isPartial != null && typeof isPartial !== "boolean") throw workflowError("Choose whether this is a partial delivery or completion.", 400);
+  const rawReference = req.body.deliveryReference;
+  if (rawReference != null && (typeof rawReference !== "string" || rawReference.trim().length > 120 || /[\x00-\x1f]/.test(rawReference))) {
+    throw workflowError("Enter a valid delivery or completion reference of at most 120 characters.", 400);
+  }
+  const deliveryReference = rawReference?.trim() || null;
+  const contract = await Contract.findByPk(req.params.id);
   if (!contract) return res.status(404).json({ message: "Contract not found." });
   await assertOperationalContract(contract.id);
   if (!req.permissions.has("delivery.report")) {
@@ -516,41 +538,71 @@ export const reportDelivery = async (req, res) => {
       return res.status(403).json({ message: "You may only report deliveries on your own contracts." });
     }
   }
-  if (contract.status !== "active") {
-    return res.status(409).json({ message: "Deliveries can only be reported against an active contract." });
+  const fulfillmentType = fulfillmentTypeOf({ fulfillmentType: requestedType ?? "goods" }, contract.category);
+  if (!["goods", "services", "works"].includes(fulfillmentType) || (requestedType != null && requestedType !== fulfillmentType) ||
+      (contract.category === "goods" && fulfillmentType === "works")) {
+    throw workflowError("Select a delivery or completion type that matches the contract.", 400);
   }
+  const { delivery, replayed } = await withAuditTransaction(async (transaction, audit) => {
+    await contract.reload({ transaction, lock: transaction.LOCK.UPDATE });
+    if (deliveryReference) {
+      const existing = await Delivery.findOne({ where: { contractId: contract.id, deliveryReference }, transaction });
+      if (existing) {
+        const matchesDate = !Object.hasOwn(req.body, "deliveredAt") ||
+          (existing.deliveredAt ? new Date(existing.deliveredAt).getTime() : null) === (deliveredAt ? new Date(deliveredAt).getTime() : null);
+        if (existing.fulfillmentType !== fulfillmentType || existing.description !== (description ?? null) ||
+            existing.isPartial !== (isPartial ?? null) || !matchesDate) {
+          throw workflowError("This delivery or completion reference is already recorded with different details.", 409);
+        }
+        return { delivery: existing, replayed: true };
+      }
+    }
+    if (contract.status !== "active") throw workflowError("Deliveries can only be reported against an active contract.", 409);
+    if (!contract.noticeToProceedAt) throw workflowError(
+      "No Notice to Proceed has been issued on this contract, so contract time has not started. " +
+      "Issue it before deliveries are reported against the contract.", 409,
+    );
+    const created = await Delivery.create({
+      contractId: contract.id,
+      reportedById: req.currentUser.id,
+      deliveredAt: Object.hasOwn(req.body, "deliveredAt") ? deliveredAt : new Date(),
+      description: description ?? null,
+      deliveryReference,
+      fulfillmentType,
+      isPartial: isPartial ?? null,
+      status: "reported",
+    }, { transaction });
+    const recipients = fulfillmentType === "works" ? [] : await supplyRecipients("inspection", { contract }, undefined, { transaction });
+    await notifyUsers(recipients.map((user) => user.id), {
+      type: NOTIFICATION_EVENTS.DELIVERY_REPORTED,
+      title: fulfillmentType === "services" ? "Service completion awaiting review" : "Delivery awaiting inspection",
+      body: `${deliveryReference || contract.contractNo} was routed to the Supply Office.`,
+      link: supplyTrackingPath(created.id),
+      refEntity: "delivery",
+      refId: created.id,
+    }, { transaction });
+    await audit(actorAudit(req, {
+      actionType: "delivery.routedToSupply", entityRef: "delivery", entityId: created.id,
+      summary: "Reported and routed to the Supply Office for inspection and acceptance.",
+      afterState: {
+        contractId: contract.id, deliveryReference, fulfillmentType, isPartial,
+        status: "reported", recipientIds: recipients.map((user) => user.id),
+      },
+    }));
+    return { delivery: created, replayed: false };
+  });
 
-  // Work is ordered to begin by the Notice to Proceed. A delivery reported
-  // before one has been issued is either a mis-dated record or work started
-  // without authority; both are worth catching here.
-  if (!contract.noticeToProceedAt) {
-    return res.status(409).json({
-      message:
-        "No Notice to Proceed has been issued on this contract, so contract time has not started. " +
-        "Issue it before deliveries are reported against the contract.",
+  if (!replayed && fulfillmentType === "works") {
+    await notifyByPermission("delivery.report", {
+      type: NOTIFICATION_EVENTS.DELIVERY_ACCEPTED,
+      title: `Delivery reported — ${contract.contractNo}`,
+      body: "The supplier reported a delivery awaiting inspection.",
+      link: supplyTrackingPath(delivery.id), refEntity: "delivery", refId: delivery.id,
     });
   }
-
-  const delivery = await Delivery.create({
-    contractId: contract.id,
-    reportedById: req.currentUser.id,
-    deliveredAt: Object.hasOwn(req.body, 'deliveredAt') ? deliveredAt : new Date(),
-    description: description ?? null,
-    status: "reported",
+  res.status(replayed ? 200 : 201).json({
+    id: delivery.id, status: delivery.status, fulfillmentType, trackingPath: supplyTrackingPath(delivery.id),
   });
-
-  // Section 6: the GSO inspects and accepts, so whoever holds that duty is told.
-  await notifyByPermission("delivery.report", {
-    type: NOTIFICATION_EVENTS.DELIVERY_ACCEPTED,
-    title: `Delivery reported — ${contract.contractNo}`,
-    body: `${contract.vendor?.businessName ?? "The supplier"} reported a delivery awaiting inspection.`,
-    link: "/deliveries",
-    refEntity: "delivery",
-    refId: delivery.id,
-    severity: "info",
-  });
-
-  res.status(201).json({ id: delivery.id, status: delivery.status });
 };
 
 export const inspectDelivery = async (req, res) => {
@@ -569,6 +621,11 @@ export const inspectDelivery = async (req, res) => {
   if (result === "rejected" && !remarks?.trim()) {
     return res.status(400).json({ message: "Remarks are required when rejecting a delivery." });
   }
+  if (result === "accepted" && delivery.isPartial && missingOptionalValue(acceptedValue)) {
+    return res.status(400).json({ message: "Enter the value actually accepted for this partial delivery or completion." });
+  }
+  const vendorUserId = delivery.contract?.vendor?.userId;
+  const contractNo = delivery.contract?.contractNo;
 
   // The officer certifies the peso value actually delivered. Optional — left
   // blank, invoicing falls back to the contract ceiling — but when given it caps
@@ -595,28 +652,52 @@ export const inspectDelivery = async (req, res) => {
     }
   }
 
-  await sequelize.transaction(async (transaction) => {
+  await withAuditTransaction(async (transaction, audit) => {
+    const contract = await Contract.findByPk(delivery.contractId, { transaction, lock: transaction.LOCK.UPDATE });
+    await delivery.reload({ include: [], transaction, lock: transaction.LOCK.UPDATE });
+    if (!contract || contract.status !== "active" || !["reported", "underInspection"].includes(delivery.status)) {
+      throw workflowError("This delivery is no longer awaiting inspection on an active contract.", 409);
+    }
+    if (certifiedValue != null) {
+      if (delivery.isPartial && certifiedValue >= Number(contract.amount) - 0.005) {
+        throw workflowError("A partial delivery or completion cannot be accepted for the full contract value.", 400);
+      }
+      const billed = Number(await Invoice.sum("amount", {
+        where: { contractId: contract.id, status: { [Op.ne]: "cancelled" } }, transaction,
+      }) ?? 0);
+      if (certifiedValue > Number(contract.amount) - billed + 0.005) {
+        throw workflowError("The accepted value exceeds the unbilled contract balance.", 409);
+      }
+    }
+    const previousStatus = delivery.status;
     await delivery.update(
       {
         status: result,
         inspectedById: req.currentUser.id,
         inspectedAt: new Date(),
         remarks: remarks?.trim() ?? null,
-        acceptedQuantityNote: acceptedQuantityNote ?? null,
+        acceptedQuantityNote: fulfillmentTypeOf(delivery, contract.category) === "services" ? null : acceptedQuantityNote ?? null,
         acceptedValue: result === "accepted" ? certifiedValue : null,
       },
       { transaction }
     );
+    await resolveSupplyStageEmails(delivery.id, { transaction });
+    await audit(actorAudit(req, {
+      actionType: result === "accepted" ? "delivery.accepted" : "delivery.rejected",
+      entityRef: "delivery", entityId: delivery.id, summary: `Supply Office inspection recorded as ${result}.`,
+      beforeState: { status: previousStatus },
+      afterState: { status: delivery.status, remarks: delivery.remarks, acceptedValue: delivery.acceptedValue },
+    }));
   });
 
-  await notifyUsers([delivery.contract?.vendor?.userId], {
+  await notifyUsers([vendorUserId], {
     type: NOTIFICATION_EVENTS.DELIVERY_ACCEPTED,
     title: result === "accepted" ? "Delivery accepted" : "Delivery rejected",
     body:
       result === "accepted"
-        ? `Your delivery under ${delivery.contract?.contractNo} was accepted. You may now submit an invoice.`
+        ? `Your reported delivery or completion under ${contractNo} was accepted. You may now submit an invoice.`
         : remarks?.trim(),
-    link: "/supplier/contracts",
+    link: supplyTrackingPath(delivery.id),
     refEntity: "delivery",
     refId: delivery.id,
     severity: result === "accepted" ? "success" : "danger",
@@ -635,19 +716,64 @@ export const listDeliveries = async (req, res) => {
     order: [["createdAt", "DESC"]],
   });
 
+  const tracked = await loadSupplyStages(deliveries);
+  const assignments = new Map();
+  for (const { delivery, stage } of tracked) {
+    if (stage.office && stage.office !== "Supplier" && !assignments.has(stage.key)) {
+      assignments.set(stage.key, await supplyRecipients(stage.key, delivery));
+    }
+  }
   res.json(
-    deliveries.map((delivery) => ({
+    tracked.map(({ delivery, stage }) => ({
       id: delivery.id,
       status: delivery.status,
       deliveredAt: delivery.deliveredAt,
       inspectedAt: delivery.inspectedAt,
       description: delivery.description,
       remarks: delivery.remarks,
+      deliveryReference: delivery.deliveryReference,
+      fulfillmentType: fulfillmentTypeOf(delivery, delivery.contract?.category),
+      isPartial: delivery.isPartial,
       contractNo: delivery.contract?.contractNo ?? null,
       vendorName: delivery.contract?.vendor?.businessName ?? null,
       reportedByName: delivery.reportedBy?.name ?? null,
+      stage: { ...stage, ...supplyAssignment(assignments.get(stage.key)) },
     }))
   );
+};
+
+export const getDeliveryTracking = async (req, res) => {
+  const delivery = await findSupplyDelivery(req.params.deliveryId);
+  if (!delivery) return res.status(404).json({ message: "Delivery or completion record not found." });
+  const supplyReader = ["delivery.report", "contract.view", "audit.viewAll"].some((permission) => req.permissions.has(permission));
+  const supplier = req.permissions.has("delivery.submitInvoice") && req.currentUser.id === delivery.contract.vendor?.userId;
+  const { invoice, stage } = (await loadSupplyStages([delivery]))[0];
+  const financeReader = req.permissions.has("payment.view") && Boolean(invoice);
+  if (!supplyReader && !financeReader && !supplier) return res.status(404).json({ message: "Delivery or completion record not found." });
+
+  const internal = supplyReader || financeReader;
+  const recipients = stage.office && (internal || (supplier && stage.office === "Supplier"))
+    ? await supplyRecipients(stage.key, delivery) : undefined;
+  const alert = internal && stage.overdue ? await SupplyStageEmail.count({
+    where: { deliveryId: delivery.id, resolvedAt: null, stageKey: stage.stageKey },
+    group: ["state"],
+  }) : [];
+  res.json({
+    id: delivery.id, deliveryReference: delivery.deliveryReference, status: delivery.status,
+    fulfillmentType: fulfillmentTypeOf(delivery, delivery.contract.category),
+    isPartial: delivery.isPartial, deliveredAt: delivery.deliveredAt,
+    description: delivery.description, remarks: delivery.remarks,
+    acceptedQuantityNote: delivery.acceptedQuantityNote, acceptedValue: delivery.acceptedValue,
+    contractId: delivery.contractId, contractNo: delivery.contract.contractNo,
+    invoiceId: invoice?.id ?? null, fiscalYear: supplyFiscalYear(delivery),
+    procurementReference: delivery.contract.award?.rfq?.referenceNo ?? null,
+    awardReference: delivery.contract.award?.noaNumber ?? null,
+    stage: { ...stage, ...supplyAssignment(recipients) },
+    alertStates: alert,
+    canReadDocuments: supplier || req.permissions.has("delivery.report") || req.permissions.has("contract.view"),
+    canUploadDocuments: supplier || req.permissions.has("delivery.report"),
+    ...(await supplyTimeline(delivery, invoice)),
+  });
 };
 
 // ── Variation orders (RA 12009 Sec. 71) ──────────────────────────────────────
@@ -788,6 +914,8 @@ export const terminateContract = async (req, res) => {
       { transaction }
     );
 
+    const deliveries = await Delivery.findAll({ where: { contractId: contract.id }, attributes: ["id"], transaction });
+    await resolveSupplyStageEmails(deliveries.map((delivery) => delivery.id), { transaction });
     await Security.update(
       forfeits
         ? { status: "forfeited", forfeitedAt: new Date(), forfeitureReason: reason.trim() }

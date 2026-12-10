@@ -67,6 +67,7 @@ export default function CounterSubmissionModal({ onClose, onRecorded }) {
       organizationType: 'corporation',
       category: 'goods',
       taxClassification: 'goods',
+      philgepsMembership: '',
       isVatRegistered: true,
       isJointVenture: false,
       isForeignBidder: false,
@@ -77,6 +78,7 @@ export default function CounterSubmissionModal({ onClose, onRecorded }) {
   })
 
   const organizationType = useWatch({ control, name: 'organizationType' })
+  const philgepsMembership = useWatch({ control, name: 'philgepsMembership' })
   const category = useWatch({ control, name: 'category' })
   const isJointVenture = useWatch({ control, name: 'isJointVenture' })
   const isForeignBidder = useWatch({ control, name: 'isForeignBidder' })
@@ -136,6 +138,7 @@ export default function CounterSubmissionModal({ onClose, onRecorded }) {
         isForeignBidder: values.isForeignBidder,
         isVatRegistered: values.isVatRegistered,
         taxClassification: values.taxClassification,
+        philgepsMembership: values.philgepsMembership || null,
         philgepsRegistrationNo: values.philgepsRegistrationNo,
         philgepsExpiry: values.philgepsExpiry,
         contactPerson: values.contactPerson,
@@ -285,18 +288,22 @@ export default function CounterSubmissionModal({ onClose, onRecorded }) {
         description="IRR Sec. 52.1."
       >
         <div className="grid gap-3 sm:grid-cols-2">
+          <label className={labelClass}>PhilGEPS membership
+            <select className={inputClass} {...register('philgepsMembership')}>
+              <option value="">Not recorded</option><option value="red">Red</option><option value="platinum">Platinum</option>
+            </select>
+          </label>
           <FormField
             label="Registration number"
             error={errors.philgepsRegistrationNo?.message ?? fieldErrors.philgepsRegistrationNo}
             registration={register('philgepsRegistrationNo')}
           />
-          <div>
-            <label className={labelClass}>Certificate expiry</label>
+          {philgepsMembership !== 'red' && <label className={labelClass}>Platinum certificate expiry
             <input type="date" className={inputClass} {...register('philgepsExpiry')} />
             {errors.philgepsExpiry?.message && (
-              <p className="mt-1 text-[11px] text-danger">{errors.philgepsExpiry.message}</p>
+              <span className="mt-1 block text-[11px] text-danger">{errors.philgepsExpiry.message}</span>
             )}
-          </div>
+          </label>}
         </div>
       </LargeFormPage.Section>
 

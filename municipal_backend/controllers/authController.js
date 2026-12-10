@@ -9,7 +9,7 @@ import { clearRateLimit } from "../middleware/rateLimitMiddleware.js";
 import { passwordSessionValid } from "../middleware/permissionMiddleware.js";
 import { issueOtp, verifyOtp, consumeTicket, serializeChallenge, maskEmail } from "../services/otp.js";
 import { sendPasswordChangedEmail } from "../services/mailer.js";
-import { PENDING_MFA_TTL_MS, credentialVersion, sessionDetails, roleRequiresTwoFactor } from "../services/authPolicy.js";
+import { PENDING_MFA_TTL_MS, credentialVersion, sessionDetails, sessionExpiredMessage, roleRequiresTwoFactor } from "../services/authPolicy.js";
 import { startLoginSession, destroyLoginSession, regenerateSession, saveSession } from "../services/loginSession.js";
 import { findTrustedDevice, securityAudit } from "../services/trustedDevices.js";
 import { protectedPasswordMessage } from "../services/surveySandbox.js";
@@ -152,6 +152,16 @@ export const login = async (req, res) => {
     method: trusted ? "trustedBrowser" : "password",
   });
   res.json({ ...serializeUser(user), ...sessionDetails(req) });
+};
+
+export const recordActivity = async (req, res) => {
+  const deadline = await req.sessionStore.renewActivity(req.sessionID, req.session);
+  if (deadline === null) return res.status(401).json({
+    code: "SESSION_EXPIRED", message: sessionExpiredMessage(req.session.loginSessionDurationMinutes),
+  });
+  req.session.loginSessionExpiresAt = deadline;
+  req.session.cookie.maxAge = deadline - Date.now();
+  res.json(sessionDetails(req));
 };
 
 export const logout = async (req, res) => {

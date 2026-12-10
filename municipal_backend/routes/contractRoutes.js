@@ -10,6 +10,7 @@ import {
   reportDelivery,
   inspectDelivery,
   listDeliveries,
+  getDeliveryTracking,
   issueVariationOrder,
   terminateContract,
   postWarrantySecurity,
@@ -46,7 +47,10 @@ router.post("/:id/sign", requireAnyPermission("contract.sign", "delivery.submitI
 router.post("/:id/notice-to-proceed", requirePermission("contract.sign"), issueNoticeToProceed);
 
 // ── Delivery ────────────────────────────────────────────────────────────────
-router.get("/deliveries/all", requireAnyPermission("delivery.report", "contract.view"), listDeliveries);
+router.get("/deliveries/all", requireAnyPermission("delivery.report", "contract.view", "audit.viewAll"), listDeliveries);
+router.get("/deliveries/:deliveryId/tracking", requireAnyPermission(
+  "delivery.report", "contract.view", "audit.viewAll", "payment.view", "delivery.submitInvoice",
+), getDeliveryTracking);
 router.post("/:id/deliveries", requireAnyPermission("delivery.submitInvoice", "delivery.report"), reportDelivery);
 router.post("/deliveries/:deliveryId/inspect", requirePermission("delivery.report"), inspectDelivery);
 
