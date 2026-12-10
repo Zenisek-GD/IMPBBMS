@@ -22,7 +22,7 @@ const WIDTHS = {
   '2xl': 'max-w-6xl',
 }
 
-export default function Modal({ title, subtitle, onClose, size = 'md', placement = 'responsive', floatingControls = null, children }) {
+export default function Modal({ id, title, subtitle, onClose, size = 'md', placement = 'responsive', floatingControls = null, children }) {
   const panelRef = useRef(null)
   const overlayRef = useRef(null)
   const onCloseRef = useRef(onClose)
@@ -70,6 +70,7 @@ export default function Modal({ title, subtitle, onClose, size = 'md', placement
 
   return (
     <div
+      id={id}
       ref={overlayRef}
       className={`fixed inset-0 z-50 flex justify-center bg-black/50 backdrop-blur-[2px] ${placement === 'centered' ? 'items-center p-3 sm:p-4' : 'items-end p-0 sm:items-center sm:p-4'}`}
       // Clicking the backdrop dismisses; clicking inside the panel must not,

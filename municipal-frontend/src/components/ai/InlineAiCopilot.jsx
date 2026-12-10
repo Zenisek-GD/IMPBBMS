@@ -99,7 +99,7 @@ const SCOPE_CONFIG = {
       },
       {
         label: 'Check evaluation & protest holds',
-        question: 'Check TWG/BAC blind evaluation readiness, any active protests blocking award (IRR Sec. 84), EPA award holds (IRR Sec. 7.6), or Two-Failed-Biddings review obligations (IRR Sec. 64).',
+        question: 'Check TWG/BAC blind evaluation readiness, active protests blocking award (IRR Sec. 86), EPA award prerequisites (IRR Sec. 12.4), and Two-Failed-Biddings review obligations (IRR Sec. 64).',
       },
       {
         label: 'Explain SCRB / post-qualification rules',

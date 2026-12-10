@@ -1384,14 +1384,16 @@ export default function AppEntries() {
         title="Annual Procurement Plan"
         subtitle="Separate Office PPMP preparation (linked to Budget Proposals) from Consolidated Indicative and Final APP registers."
         actions={
-          canCreate && (
+          (
             <div className="flex flex-wrap items-center gap-2">
-              <Button variant="secondary" onClick={() => setCreating('indicative')}>
+              <Button variant="secondary" onClick={() => navigate('/reports/office-ppmp-worksheet')}>PPMP working copy</Button>
+              <Button variant="secondary" onClick={() => navigate('/reports/consolidated-app-worksheet')}>APP working copy</Button>
+              {canCreate && <Button variant="secondary" onClick={() => setCreating('indicative')}>
                 NEW INDICATIVE PPMP
-              </Button>
-              <Button icon={Plus} onClick={() => setCreating('final')}>
+              </Button>}
+              {canCreate && <Button icon={Plus} onClick={() => setCreating('final')}>
                 NEW PLAN LINE
-              </Button>
+              </Button>}
             </div>
           )
         }

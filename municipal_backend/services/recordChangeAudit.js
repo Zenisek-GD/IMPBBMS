@@ -10,7 +10,7 @@ const entities = {
   DevelopmentPlan: "developmentPlan", DevelopmentGoal: "developmentGoal", InvestmentProgram: "investmentProgram", AipEntry: "aipEntry",
   ExecutiveBudget: "executiveBudget", BudgetProposal: "budgetProposal", BudgetProposalLine: "budgetProposalLine", BudgetProceeding: "budgetProceeding",
   AppEntry: "appEntry", PrHeader: "purchaseRequisition", PrLineItem: "prLineItem", Appropriation: "appropriation", Obligation: "obligation",
-  ProjectAllocation: "projectAllocation", BudgetControlRequest: "budgetControlRequest",
+  ProjectAllocation: "projectAllocation", BudgetControlRequest: "budgetControlRequest", BudgetYearClosing: "budgetYearClosing",
   Rfq: "rfq", Bid: "bid", BidOpeningRecord: "bidOpeningRecord", Evaluation: "evaluation", PostQualification: "postQualification", Award: "award",
   EvaluationPlan: "evaluationPlan", EvaluatorDeclaration: "evaluatorDeclaration", EvaluationReturn: "evaluationReturn", EvaluationCriteriaAmendment: "evaluationCriteriaAmendment",
   TwgAssessment: "twgAssessment", TwgDeclaration: "twgDeclaration", ScheduleAmendment: "scheduleAmendment", ProcurementAttempt: "procurementAttempt", FailureRecord: "failureRecord", BacDecisionVote: "bacDecisionVote", NegotiatedReview: "negotiatedReview", BacResolution: "bacResolution",
@@ -23,7 +23,8 @@ const entities = {
 const previous = Symbol("recordAuditPrevious");
 const bulkPrevious = Symbol("recordAuditBulkPrevious");
 const snapshot = (Model, values) => redactSecrets(Object.fromEntries(Object.entries(Model.getAttributes())
-  .filter(([key, attribute]) => !["createdAt", "updatedAt"].includes(key) && attribute.type?.key !== "BLOB")
+  .filter(([key, attribute]) => !["createdAt", "updatedAt"].includes(key) && attribute.type?.key !== "BLOB" &&
+    !(Model.name === "Bid" && key === "totalBidPrice" && values?.financialSealed))
   .map(([key]) => [key, values?.[key] ?? null])));
 const modelOf = row => row?.constructor;
 const active = Model => !!context.getStore()?.currentUser?.id && !!entities[Model?.name];

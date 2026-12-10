@@ -96,6 +96,7 @@ const serialize = (vendor, invitation) => ({
   organizationType: vendor.organizationType,
   isJointVenture: vendor.isJointVenture,
   isForeignBidder: vendor.isForeignBidder,
+  philgepsMembership: vendor.philgepsMembership,
   philgepsRegistrationNo: vendor.philgepsRegistrationNo,
   philgepsExpiry: vendor.philgepsExpiry,
   isVatRegistered: vendor.isVatRegistered,
@@ -163,6 +164,38 @@ const serialize = (vendor, invitation) => ({
 const ownProfileFor = async (userId) =>
   Vendor.findOne({ where: { userId }, ...withIncludes });
 
+const philgepsFields = (input) => {
+  const { philgepsMembership: membership, philgepsRegistrationNo: number, philgepsExpiry: expiry } = input;
+  if (membership != null && !["", "red", "platinum"].includes(membership)) throw workflowError("Choose Red, Platinum or Not recorded.", 400);
+  if (number != null && (typeof number !== "string" || number.trim().length > 60)) throw workflowError("Enter a PhilGEPS registration number of at most 60 characters.", 400);
+  const registrationNo = number?.trim() || null;
+  let expiresOn = membership === "red" ? null : expiry || null;
+  if (expiresOn) {
+    const date = new Date(`${expiresOn}T00:00:00Z`);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(expiresOn) || !Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== expiresOn) {
+      throw workflowError("Enter a valid Platinum certificate expiry date.", 400);
+    }
+    expiresOn = date.toISOString().slice(0, 10);
+  }
+  if (membership && !registrationNo) throw workflowError("Enter the registration number for this membership.", 400);
+  if (membership === "platinum" && !expiresOn) throw workflowError("Record the Platinum certificate expiry date.", 400);
+  return { philgepsMembership: membership || null, philgepsRegistrationNo: registrationNo, philgepsExpiry: expiresOn };
+};
+
+export const updatePhilgepsMembership = async (req, res) => {
+  const fields = philgepsFields(req.body ?? {});
+  const updated = await withAuditTransaction(async (transaction, audit) => {
+    const vendor = await Vendor.findByPk(req.params.id, { transaction, lock: transaction.LOCK.UPDATE });
+    if (!vendor) throw workflowError("Supplier registration not found.", 404);
+    const beforeState = Object.fromEntries(Object.keys(fields).map((key) => [key, vendor[key]]));
+    await vendor.update(fields, { transaction });
+    await audit(actorAudit(req, { actionType: "vendor.philgepsMembershipUpdated", entityRef: "vendor", entityId: vendor.id,
+      summary: "PhilGEPS membership details recorded by the BAC.", beforeState, afterState: fields }));
+    return { id: vendor.id, ...fields };
+  });
+  res.json(updated);
+};
+
 /**
  * READ ONLY. The bidder can see what the BAC office holds on file for them —
  * which documents were accepted, which were rejected and why — but cannot change
@@ -223,8 +256,6 @@ export const recordCounterSubmission = async (req, res) => {
     organizationType,
     isJointVenture,
     isForeignBidder,
-    philgepsRegistrationNo,
-    philgepsExpiry,
     isVatRegistered,
     taxClassification,
     contactEmail,
@@ -352,8 +383,7 @@ export const recordCounterSubmission = async (req, res) => {
     organizationType: organizationType ?? "corporation",
     isJointVenture: Boolean(isJointVenture),
     isForeignBidder: Boolean(isForeignBidder),
-    philgepsRegistrationNo: String(philgepsRegistrationNo ?? "").trim() || null,
-    philgepsExpiry: philgepsExpiry || null,
+    ...philgepsFields(req.body ?? {}),
     isVatRegistered: isVatRegistered === undefined ? true : Boolean(isVatRegistered),
     taxClassification: taxClassification ?? "goods",
     contactEmail: email,
@@ -416,6 +446,7 @@ export const recordCounterSubmission = async (req, res) => {
         contactEmail: email,
         organizationType: profile.organizationType,
         philgepsRegistrationNo: profile.philgepsRegistrationNo,
+        philgepsMembership: profile.philgepsMembership,
         documentsReceived: declared.length,
         receivedAt: received,
         resubmission: Boolean(returned),

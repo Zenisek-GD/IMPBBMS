@@ -14,6 +14,7 @@ import {
 import * as settingsApi from '../../api/settings'
 import { LGU_TYPE_LABELS, INCOME_CLASS_LABELS } from '../../api/settings'
 import { ROLE_NAV } from '../../config/navigation'
+import { SYSTEM_NAME } from '../../config/branding'
 import DashboardPage from '../../components/ui/DashboardPage'
 import PageHeader from '../../components/ui/PageHeader'
 import Card from '../../components/ui/Card'
@@ -409,12 +410,12 @@ export default function AdminSettings() {
           <div className="grid gap-5 lg:grid-cols-2">
             <Field
               label="System name"
-              hint="Displayed in the top bar, login page, and public portal header. Defaults to 'ProcureNance'."
+              hint={`Displayed in the top bar, login page, and public portal header. Defaults to ${SYSTEM_NAME}.`}
             >
               <input
                 type="text"
                 value={brandingForm.systemName}
-                placeholder="ProcureNance"
+                placeholder={SYSTEM_NAME}
                 onChange={(e) => setBrandingForm({ ...brandingForm, systemName: e.target.value })}
                 className={inputClass}
               />

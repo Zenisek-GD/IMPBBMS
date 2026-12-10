@@ -3,6 +3,7 @@ import {
   login,
   logout,
   me,
+  recordActivity,
   requestPasswordChange,
   verifyPasswordChangeCode,
   changeOwnPassword,
@@ -35,6 +36,7 @@ router.post("/login",
   login);
 router.post("/logout", logout);
 router.get("/me", requireAuth, me);
+router.post("/activity", requireAuth, recordActivity);
 
 // ── Two-factor authentication ────────────────────────────────────────────────
 // The sign-in challenge is deliberately NOT behind requireAuth: at this point

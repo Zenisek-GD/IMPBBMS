@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { ShieldCheck, Database, Cpu, Wrench, Scale, Lock, AlertTriangle, Activity } from 'lucide-react'
 import * as insightsApi from '../../api/insights'
+import { SYSTEM_NAME } from '../../config/branding'
 import Modal from '../ui/Modal'
 import Badge from '../ui/Badge'
 
@@ -36,7 +37,7 @@ export default function MethodologyModal({ onClose }) {
 
   return (
     <Modal
-      title="How ProcureNance AI Decision Support Works"
+      title={`How ${SYSTEM_NAME} AI Decision Support Works`}
       subtitle="Transparent RA 12009 / LGC statutory RAG architecture, read-only tools, and privacy safeguards"
       size="xl"
       onClose={onClose}

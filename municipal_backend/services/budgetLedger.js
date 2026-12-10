@@ -10,7 +10,7 @@ import { Department } from "../models/departmentModel.js";
 // appropriation's programmed balance forever.
 import { RELEASED_APP_STATUSES } from "./appWorkflow.js";
 import { SystemSetting } from "../models/systemSettingModel.js";
-import { ProjectAllocation } from "../models/budgetControlModel.js";
+import { BudgetControlRequest, ProjectAllocation } from "../models/budgetControlModel.js";
 import { projectFinancialPositions } from "./projectFinancials.js";
 import { computeAppropriationUnitPool } from "./divisionAllocations.js";
 import { cents, sumMoney, difference, fiscalYearFilter } from "./financialCalculations.js";
@@ -117,7 +117,7 @@ export async function allocationBalanceFor(appropriationId, { transaction } = {}
     unallocatedAvailable: difference(appropriation.amount, reserved) };
 }
 
-const TOTAL_FIELDS = ["appropriated", "programmed", "allocated", "reserved", "obligated", "invoicedGross", "certifiedGross", "grossExpenses", "supplierPaid", "taxesWithheld", "retention", "liquidatedDamages", "otherDeductions", "recognizedSavings", "outstandingRetention", "taxesAwaitingRemittance", "unpaidCertifiedGross", "totalOutstandingLiabilities", "disbursed", "unprogrammed", "unallocated", "unobligated", "unexpended", "unpaid", "divisionAllocatedTotal", "unallocatedParentPool"];
+const TOTAL_FIELDS = ["appropriated", "programmed", "allocated", "reserved", "obligated", "invoicedGross", "certifiedGross", "grossExpenses", "supplierPaid", "taxesWithheld", "retention", "liquidatedDamages", "otherDeductions", "recognizedSavings", "outstandingRetention", "taxesAwaitingRemittance", "unpaidCertifiedGross", "totalOutstandingLiabilities", "otherSettlements", "disbursed", "unprogrammed", "unallocated", "unobligated", "unexpended", "unpaid", "divisionAllocatedTotal", "unallocatedParentPool"];
 const emptyTotals = () => Object.fromEntries(TOTAL_FIELDS.map((key) => [key, 0]));
 const totalsFor = (lines) => Object.fromEntries(TOTAL_FIELDS.map((key) => [key, sumMoney(lines, (row) => row[key])]));
 const rates = (row) => ({ ...row, obligationRate: row.appropriated > 0 ? Number((row.obligated / row.appropriated).toFixed(4)) : 0,
@@ -179,12 +179,13 @@ export const buildLedger = async ({ fiscalYear, fund, departmentId } = {}) => {
   const ids = appropriations.map((row) => row.id);
   if (!ids.length) return { fiscalYear: year ?? "all", lines: [], offices: [], totals: emptyTotals() };
   const scoped = { appropriationId: { [Op.in]: ids } };
-  const [obligatedMap, programmedMap, entries, reservations, pools] = await Promise.all([
+  const [obligatedMap, programmedMap, entries, reservations, pools, settlements] = await Promise.all([
     sumBy(Obligation, { groupColumn: "appropriationId", sumColumn: "amount", where: { ...scoped, ...LIVE_OBLIGATION } }),
     sumBy(AppEntry, { groupColumn: "appropriationId", sumColumn: "abc", where: { ...scoped, status: { [Op.notIn]: RELEASED_APP_STATUSES } } }),
     AppEntry.findAll({ where: scoped, attributes: ["id", "appropriationId"] }),
     Promise.all(ids.map((id) => allocationBalanceFor(id))),
     Promise.all(ids.map((id) => computeAppropriationUnitPool(id))),
+    BudgetControlRequest.findAll({ where: { kind: "obligationSettlement", status: "approved", sourceAppropriationId: ids } }),
   ]);
   const reservationMap = new Map(reservations.map((row) => [Number(row.appropriationId), row]));
   const poolMap = new Map(pools.filter(Boolean).map((row) => [Number(row.appropriationId), row]));
@@ -198,6 +199,9 @@ export const buildLedger = async ({ fiscalYear, fund, departmentId } = {}) => {
     const programmed = programmedMap.get(appropriation.id) ?? 0;
     const projects = entries.filter((entry) => Number(entry.appropriationId) === Number(appropriation.id)).map((entry) => positions.get(Number(entry.id))).filter(Boolean);
     const financials = Object.fromEntries(["invoicedGross", "certifiedGross", "grossExpenses", "supplierPaid", "taxesWithheld", "retention", "liquidatedDamages", "otherDeductions", "recognizedSavings", "outstandingRetention", "taxesAwaitingRemittance", "unpaidCertifiedGross"].map((key) => [key, sumMoney(projects, (row) => row[key])]));
+    const otherSettlements = sumMoney(settlements.filter((row) => row.sourceAppropriationId === appropriation.id && row.payload?.component === "obligation"), (row) => row.amount);
+    const applied = sumMoney([financials.grossExpenses, otherSettlements], (value) => value);
+    const unpaid = Math.max(0, difference(obligated, applied));
     const reservation = reservationMap.get(Number(appropriation.id));
     const pool = poolMap.get(Number(appropriation.id));
     return rates({ id: appropriation.id, fiscalYear: appropriation.fiscalYear, ordinanceNo: appropriation.ordinanceNo,
@@ -205,12 +209,11 @@ export const buildLedger = async ({ fiscalYear, fund, departmentId } = {}) => {
       papCode: appropriation.papCode, uacsCode: appropriation.uacsCode, title: appropriation.title, departmentId: appropriation.departmentId,
       departmentCode: appropriation.office?.code ?? "-", departmentName: appropriation.office?.name ?? "Unassigned",
       historicalAppropriation: num(appropriation.amount), superseded,
-      appropriated: amount, programmed, allocated: reservation.allocated, reserved: reservation.reserved, obligated, ...financials,
+      appropriated: amount, programmed, allocated: reservation.allocated, reserved: reservation.reserved, obligated, ...financials, otherSettlements,
       disbursed: financials.supplierPaid,
       unprogrammed: difference(amount, programmed), unallocated: appropriation.status === "enacted" ? reservation.unallocatedAvailable : 0,
-      unobligated: difference(amount, obligated), unexpended: difference(amount, financials.grossExpenses),
-      unpaid: Math.max(0, difference(obligated, financials.grossExpenses)),
-      totalOutstandingLiabilities: sumMoney([Math.max(0, difference(obligated, financials.grossExpenses), financials.unpaidCertifiedGross), financials.outstandingRetention, financials.taxesAwaitingRemittance], (value) => value),
+      unobligated: difference(amount, obligated), unexpended: difference(amount, applied), unpaid,
+      totalOutstandingLiabilities: sumMoney([Math.max(unpaid, financials.unpaidCertifiedGross), financials.outstandingRetention, financials.taxesAwaitingRemittance], (value) => value),
       divisionAllocatedTotal: superseded ? 0 : (pool?.divisionAllocatedTotal ?? 0),
       unallocatedParentPool: superseded ? 0 : (pool?.unallocatedParentPool ?? amount),
       parentDirectCommitted: pool?.parentDirectCommitted ?? 0,

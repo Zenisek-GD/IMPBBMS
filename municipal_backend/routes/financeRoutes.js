@@ -27,9 +27,11 @@ import {
 import { requirePermission, requireAnyPermission } from "../middleware/permissionMiddleware.js";
 import { listBudgetControls, createBudgetControl, updateBudgetControl, transitionBudgetControl } from "../controllers/budgetControlController.js";
 import { traceAppropriation } from "../controllers/traceabilityController.js";
+import { getBudgetYearEnd } from "../controllers/budgetYearEndController.js";
 
 const router = express.Router();
 router.get("/budget-controls", requirePermission("budget.view"), listBudgetControls);
+router.get("/budget-year-end", requirePermission("budget.view"), getBudgetYearEnd);
 router.post("/budget-controls", requirePermission("budget.requestControl"), createBudgetControl);
 router.patch("/budget-controls/:id", requirePermission("budget.requestControl"), updateBudgetControl);
 router.post("/budget-controls/:id/transition", requireAnyPermission("budget.requestControl", "budget.approveControl"), transitionBudgetControl);

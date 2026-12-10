@@ -23,6 +23,7 @@ import PublicFooter from '../../components/public/PublicFooter'
 import ProjectTimeline from '../../components/public/ProjectTimeline'
 import SortableTh, { Th } from '../../components/ui/SortableTh'
 import Button from '../../components/ui/Button'
+import { SYSTEM_NAME, SYSTEM_TITLE } from '../../config/branding'
 
 const peso = (value) =>
   value === null || value === undefined
@@ -236,7 +237,6 @@ export default function PublicProjectDetail() {
       .then((data) => {
         if (cancelled) return
         setLoaded({ id, status: 'ready', project: data })
-        document.title = `${data.projectTitle} · Transparency Portal`
       })
       .catch((err) => {
         if (cancelled) return
@@ -272,6 +272,11 @@ export default function PublicProjectDetail() {
 
   const status = loaded.id === id ? loaded.status : 'loading'
   const project = loaded.id === id ? loaded.project : null
+
+  useEffect(() => {
+    document.title = project?.projectTitle ? `${project.projectTitle} · ${SYSTEM_NAME}` : SYSTEM_TITLE
+    return () => { document.title = SYSTEM_TITLE }
+  }, [project?.projectTitle])
   const timeline = extras.id === id ? extras.timeline : null
   const documents = extras.id === id ? extras.documents : []
   const extrasLoading = extras.id !== id || extras.attempt !== extrasAttempt

@@ -120,6 +120,7 @@ test("HTTP authentication security against isolated MySQL", { timeout: 600_000 }
     assert.equal(denied.status, 401);
     const pending = await login(jar, person);
     assert.equal(pending.body.mfaRequired, true);
+    assert.equal((await request(jar, "POST", "/auth/activity")).status, 401);
     assert.equal((await request(jar, "GET", "/security/authentication")).status, 401);
     const bad = await request(jar, "POST", "/auth/mfa/challenge", { token: "invalid" });
     assert.equal(bad.status, 401);
@@ -166,7 +167,7 @@ test("HTTP authentication security against isolated MySQL", { timeout: 600_000 }
     assert.ok(renewed.body.twoFactorTrustedUntil > firstExpiry);
   });
 
-  await t.test("fixed 30-minute server expiry blocks every protected path and audits automatic logout", async () => {
+  await t.test("30 minutes of inactivity blocks protected paths and audits automatic logout", async () => {
     const person = await fixture("expiry");
     const jar = browser();
     const signedIn = await signIn(jar, person);
@@ -181,7 +182,7 @@ test("HTTP authentication security against isolated MySQL", { timeout: 600_000 }
     const expired = await request(jar, "GET", "/security/authentication", undefined, { "x-client-time": "0" });
     assert.equal(expired.status, 401);
     assert.equal(expired.body.code, "SESSION_EXPIRED");
-    assert.equal(expired.body.message, "Your session has expired after 30 minutes. Please log in again.");
+    assert.equal(expired.body.message, "Your session expired after 30 minutes of inactivity. Please log in again.");
     assert.match(expired.headers.get("cache-control"), /no-store/);
     assert.equal((await request(copy, "PATCH", "/auth/preferences", { sidebarCollapsed: false })).status, 401);
     jar.set("connect.sid", rawCookie);
@@ -191,6 +192,30 @@ test("HTTP authentication security against isolated MySQL", { timeout: 600_000 }
     assert.equal(events.filter((row) => row.actionType === "auth.session.expired").length, 1);
     assert.equal(events.filter((row) => row.actionType === "auth.logout.automatic").length, 1);
     assert.equal(await models.TrustedDevice.count({ where: { userId: person.user.id } }), 0);
+  });
+
+  await t.test("activity renews the idle deadline without extending 2FA trust or reviving an expired session", async () => {
+    const person = await fixture("idleRenewal");
+    const jar = browser();
+    const signedIn = await signIn(jar, person);
+    const rawCookie = jar.get("connect.sid");
+    const sid = decodeURIComponent(rawCookie).split(".")[0].slice(2);
+    const saved = await models.LoginSession.findByPk(hashToken(sid));
+    t.mock.timers.tick(29 * MINUTE);
+    assert.equal((await request(jar, "GET", "/auth/me")).body.loginSessionExpiresAt, signedIn.body.loginSessionExpiresAt);
+    const activity = await request(jar, "POST", "/auth/activity");
+    assert.equal(activity.status, 200);
+    const renewedDeadline = Date.now() + 30 * MINUTE;
+    assert.equal(activity.body.loginSessionExpiresAt, renewedDeadline);
+    assert.equal(activity.body.twoFactorTrustedUntil, signedIn.body.twoFactorTrustedUntil);
+    await new Promise((resolve, reject) => store.set(sid, saved.data, (error) => error ? reject(error) : resolve()));
+    t.mock.timers.tick(MINUTE);
+    assert.equal((await request(jar, "GET", "/auth/me")).body.loginSessionExpiresAt, renewedDeadline);
+    t.mock.timers.tick(29 * MINUTE);
+    const expired = await request(jar, "POST", "/auth/activity");
+    assert.equal(expired.status, 401);
+    assert.equal(expired.body.code, "SESSION_EXPIRED");
+    assert.equal((await request(browser([["connect.sid", rawCookie]]), "GET", "/auth/me")).status, 401);
   });
 
   await t.test("only the System Administrator can configure new session deadlines without changing active sessions", async () => {

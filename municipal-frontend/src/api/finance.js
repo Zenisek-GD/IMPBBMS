@@ -23,6 +23,8 @@ export const dispatchAlerts = () =>
 
 export const fetchBudgetControls = (params = {}) =>
   apiClient.get('/finance/budget-controls', { params }).then((res) => res.data)
+export const fetchBudgetYearEnd = (params = {}) =>
+  apiClient.get('/finance/budget-year-end', { params }).then((res) => res.data)
 export const createBudgetControl = (payload) =>
   apiClient.post('/finance/budget-controls', payload).then((res) => res.data)
 export const updateBudgetControl = (id, payload) =>

@@ -32,7 +32,7 @@ export const verifyBidCode = (id, reference, code) =>
   apiClient.post(`/bidding/rfqs/${id}/bids/verify-code`, { reference, code }).then((res) => res.data)
 
 export const submitBid = (id, payload) => {
-  if (payload.technicalOffer || payload.signedBidDocument) {
+  if (payload.technicalOffer || payload.signedBidDocument || payload.beneficialOwnershipDeclaration || payload.technicalEnvelope || payload.financialEnvelope) {
     const form = new FormData()
     for (const [key, value] of Object.entries(payload)) if (value != null) form.append(key, value)
     return apiClient.post(`/bidding/rfqs/${id}/bids`, form).then((res) => res.data)
@@ -41,6 +41,7 @@ export const submitBid = (id, payload) => {
 }
 
 export const fetchMyQuotations = () => apiClient.get('/bidding/my-quotations').then((res) => res.data)
+export const fetchMyBidEnvelopes = () => apiClient.get('/bidding/my-bid-envelopes').then((res) => res.data)
 export const uploadEligibilityEvidence = (bidId, file) => {
   const form = new FormData()
   form.append('file', file)
@@ -76,6 +77,7 @@ export const fetchMyVendorProfile = () => apiClient.get('/vendors/me').then((res
 export const recordCounterSubmission = (payload) =>
   apiClient.post('/vendors', payload).then((res) => res.data)
 export const fetchVendors = (params = {}) => apiClient.get('/vendors', { params }).then((res) => res.data)
+export const updatePhilgepsMembership = (id, values) => apiClient.patch(`/vendors/${id}/philgeps-membership`, values).then((res) => res.data)
 export const reviewVendor = (id, decision, remarks, attendance = {}) =>
   apiClient.post(`/vendors/${id}/review`, { decision, remarks, ...attendance }).then((res) => res.data)
 

@@ -4,7 +4,7 @@ import { sequelize } from "../models/db.js";
 import { LoginSession, TrustedDevice } from "../models/authSecurityModel.js";
 import { recordAudit, AUDIT_ACTIONS } from "./auditLog.js";
 import { expireTrustedDevice } from "./trustedDevices.js";
-import { hashToken, PENDING_MFA_TTL_MS } from "./authPolicy.js";
+import { hashToken, PENDING_MFA_TTL_MS, sessionDurationFor, sessionDurationMs } from "./authPolicy.js";
 
 const expiredMarker = (data) => ({
   cookie: data.cookie,
@@ -28,25 +28,27 @@ export const expireStoredSession = async (row) => {
     };
     await recordAudit({
       ...details, actionType: AUDIT_ACTIONS.SESSION_EXPIRED,
-      summary: `Authenticated session expired after ${row.data.loginSessionDurationMinutes ?? 30} minutes`,
+      summary: `Authenticated session expired after ${sessionDurationFor(row.data)} minutes of inactivity`,
     });
     await recordAudit({ ...details, actionType: AUDIT_ACTIONS.AUTOMATIC_LOGOUT, summary: "Automatic logout" });
   }
 };
 
 // get() preserves an expiry marker long enough for middleware to return
-// SESSION_EXPIRED. Neither get(), touch(), nor set() can move the deadline.
+// SESSION_EXPIRED. Only a confirmed activity request can move the deadline.
 export class DatabaseSessionStore extends session.Store {
   get(sid, callback) {
     (async () => {
-      const row = await LoginSession.findByPk(hashToken(sid));
+      const id = hashToken(sid);
+      let row = await LoginSession.findByPk(id);
+      if (row && !row.endedAt && Date.now() >= row.expiresAt.getTime()) {
+        await expireStoredSession(row);
+        // A concurrent renewal can win the race with the expiry check.
+        row = await LoginSession.findByPk(id);
+      }
       if (!row) return null;
       if (row.endedAt) return row.endReason === "expired"
         ? expiredMarker(row.data) : null;
-      if (Date.now() >= new Date(row.expiresAt).getTime()) {
-        await expireStoredSession(row);
-        return expiredMarker(row.data);
-      }
       return row.data;
     })().then((data) => callback(null, data), callback);
   }
@@ -60,10 +62,9 @@ export class DatabaseSessionStore extends session.Store {
         const row = await LoginSession.findByPk(id, { transaction, lock: transaction.LOCK.UPDATE });
         if (row) {
           if (row.endedAt || Date.now() >= new Date(row.expiresAt).getTime()) return;
-          // Preserve the original deadline even if a stale request supplies a later one.
-          const fixedDeadline = Math.min(deadline, new Date(row.expiresAt).getTime());
-          const storedData = data.userId ? { ...data, loginSessionExpiresAt: fixedDeadline } : data;
-          await row.update({ data: storedData, expiresAt: new Date(fixedDeadline) }, { transaction });
+          // An older request must not overwrite a deadline renewed in another tab.
+          const storedData = data.userId ? { ...data, loginSessionExpiresAt: row.expiresAt.getTime() } : data;
+          await row.update({ data: storedData }, { transaction });
         } else {
           await LoginSession.create({
             id, data, expiresAt: new Date(deadline),
@@ -75,6 +76,21 @@ export class DatabaseSessionStore extends session.Store {
   }
 
   touch(_sid, _data, callback = () => {}) { callback(null); }
+
+  renewActivity(sid) {
+    return sequelize.transaction(async (transaction) => {
+      const row = await LoginSession.findByPk(hashToken(sid), { transaction, lock: transaction.LOCK.UPDATE });
+      const now = Date.now();
+      if (!row?.data.userId || row.endedAt || now >= row.expiresAt.getTime()) return null;
+      const deadline = Math.max(row.expiresAt.getTime(), now + sessionDurationMs(sessionDurationFor(row.data)));
+      await row.update({
+        data: { ...row.data, loginSessionExpiresAt: deadline },
+        expiresAt: new Date(deadline),
+        purgeAt: new Date(deadline + RETAIN_ENDED_MS),
+      }, { transaction });
+      return deadline;
+    });
+  }
 
   destroy(sid, callback = () => {}) {
     (async () => {

@@ -1,5 +1,16 @@
 import { workflowError } from "./workflowSupport.js";
 
+const RECORDING_THRESHOLDS = { goods: 10_000_000, infrastructure: 20_000_000, consulting: 5_000_000 };
+
+export const requiresConferenceRecording = (rfq, modeKey = rfq?.mode?.key) => modeKey === "competitiveBidding" &&
+  Number(rfq?.abc) > RECORDING_THRESHOLDS[rfq?.category];
+
+export const recordingRetentionDate = (recordedAt) => {
+  const date = new Date(recordedAt);
+  date.setUTCFullYear(date.getUTCFullYear() + 5);
+  return date;
+};
+
 export const conferenceSchedule = (rfq, { purpose = "prebid", scheduledAt } = {}) => {
   if (!["prebid", "clarification", "opening", "other"].includes(purpose)) throw workflowError("Choose a valid conference purpose.", 400);
   if (["cancelled", "awarded", "failed"].includes(rfq.status)) throw workflowError(`Cannot schedule a conference for a ${rfq.status} procurement.`);

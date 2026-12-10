@@ -154,6 +154,7 @@ export default function LiveConference() {
   const [sessions, setSessions] = useState([])
   const [scheduling, setScheduling] = useState(false)
   const [viewing, setViewing] = useState(null)
+  const [starting, setStarting] = useState(null)
   const [actionError, setActionError] = useState('')
   const [refreshToken, setRefreshToken] = useState(0)
 
@@ -271,6 +272,9 @@ export default function LiveConference() {
                     </td>
                     <td className="px-4 py-3">
                       <Badge tone={CONFERENCE_STATUS_TONES[session.status]}>{session.status}</Badge>
+                      {session.recordingRequired && <p className="mt-1 text-xs text-text-secondary">
+                        {session.recordingEvidence?.reference ? 'Recording reference filed' : 'Recording required'}
+                      </p>}
                     </td>
                     <td className="px-4 py-3">
                       <div className="flex w-max flex-wrap gap-2">
@@ -287,9 +291,8 @@ export default function LiveConference() {
                           <Button
                             size="table"
                             variant="success"
-                            onClick={() =>
-                              run(() => contractsApi.updateConference(session.id, { status: 'inProgress' }))
-                            }
+                            onClick={() => session.recordingRequired ? setStarting(session)
+                              : run(() => contractsApi.updateConference(session.id, { status: 'inProgress' }))}
                           >
                             Start
                           </Button>
@@ -341,6 +344,14 @@ export default function LiveConference() {
             </>
           )}
 
+          {viewing.recordingEvidence?.reference && <dl className="mb-4 space-y-1 text-sm">
+            <dt className="font-medium">Recording archive reference</dt>
+            <dd className="break-words text-text-secondary">{viewing.recordingEvidence.reference}</dd>
+            {viewing.recordingEvidence.retainUntil && <dd className="text-text-secondary">
+              Retain through {new Date(viewing.recordingEvidence.retainUntil).toLocaleDateString('en-PH', { timeZone: 'Asia/Manila' })}
+            </dd>}
+          </dl>}
+
           {canSchedule && viewing.status === 'inProgress' && (
             <EndSessionForm
               session={viewing}
@@ -353,6 +364,13 @@ export default function LiveConference() {
         </Modal>
       )}
 
+      {starting && <Modal title="Start recorded conference" onClose={() => setStarting(null)}>
+        <p className="mb-4 text-sm text-text-secondary">Start the video recording on your meeting platform before confirming.</p>
+        <Button onClick={() => {
+          setStarting(null)
+          run(() => contractsApi.updateConference(starting.id, { status: 'inProgress', recordingStarted: true }))
+        }}>Confirm recording has started</Button>
+      </Modal>}
       {scheduling && <ScheduleModal onClose={() => setScheduling(false)} onScheduled={refresh} />}
     </DashboardPage>
   )
@@ -360,7 +378,9 @@ export default function LiveConference() {
 
 function EndSessionForm({ session, onDone }) {
   const [minutes, setMinutes] = useState('')
+  const [recordingReference, setRecordingReference] = useState('')
   const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
 
   return (
     <div>
@@ -373,17 +393,26 @@ function EndSessionForm({ session, onDone }) {
         onChange={(event) => setMinutes(event.target.value)}
         className="w-full rounded border border-border-muted px-4 py-2 text-sm text-navy focus:border-navy focus:outline-none"
       />
+      <label className="mt-3 block text-sm">Recording archive reference {session.recordingRequired ? '(required)' : '(optional)'}
+        <input value={recordingReference} onChange={(event) => setRecordingReference(event.target.value)} maxLength={255}
+          placeholder="File ID or archive number" className="mt-1 w-full rounded border border-border-muted bg-surface p-2" />
+      </label>
+      {error && <p role="alert" className="mt-2 text-sm text-danger">{error}</p>}
       <div className="mt-3 flex justify-end">
         <button
           type="button"
-          disabled={busy}
+          disabled={busy || (session.recordingRequired && !recordingReference.trim())}
           onClick={async () => {
             setBusy(true)
-            await contractsApi
-              .updateConference(session.id, { status: 'completed', minutes })
-              .catch(() => {})
-            setBusy(false)
-            onDone()
+            setError('')
+            try {
+              await contractsApi.updateConference(session.id, { status: 'completed', minutes, recordingReference: recordingReference.trim() || undefined })
+              onDone()
+            } catch (issue) {
+              setError(issue.response?.data?.message || 'Could not archive the conference.')
+            } finally {
+              setBusy(false)
+            }
           }}
           className="min-h-11 max-w-full rounded-sm bg-accent px-4 py-2 text-center text-[11px] font-medium tracking-[0.03em] text-accent-fg disabled:opacity-60"
         >

@@ -14,6 +14,7 @@ import { actorAudit, workflowError } from "../services/workflowSupport.js";
 import { computeDeductions } from "../services/deductions.js";
 import { nextSequenceNo, withSequenceRetry } from "../services/sequenceNo.js";
 import { parseListParams, pageEnvelope, searchCondition } from "../services/listQuery.js";
+import { resolveSupplyStageEmails } from "../services/supplyOverdueSweep.js";
 
 const round2 = money;
 // A plain Sequelize result can still reference the instance's live values.
@@ -238,6 +239,7 @@ export const submitInvoice = async (req, res) => {
       status: "submitted",
     }, { transaction });
     await audit(actorAudit(req, { actionType: "invoice.submitted", entityRef: "invoice", entityId: created.id, summary: `${created.invoiceNo} submitted for ${contract.contractNo}.`, afterState: created.get({ plain: true }) }));
+    await resolveSupplyStageEmails(delivery.id, { transaction });
     return created;
   }));
 
@@ -281,6 +283,7 @@ export const resubmitInvoice = async (req, res) => {
       status: "submitted", submittedAt: new Date(), remarks: null }, { transaction });
     await audit(actorAudit(req, { actionType: "invoice.resubmitted", entityRef: "invoice", entityId: invoice.id,
       summary: `${invoice.invoiceNo} corrected and resubmitted.`, beforeState, afterState: invoice.get({ plain: true }) }));
+    await resolveSupplyStageEmails(invoice.deliveryId, { transaction });
     return invoice;
   });
   await notifyByPermission("payment.certify", { type: NOTIFICATION_EVENTS.PAYMENT_STATUS,
@@ -307,11 +310,13 @@ export const certifyInvoice = async (req, res) => {
 
   if (decision === "return") {
     await withAuditTransaction(async (transaction, audit) => {
+      await invoice.contract.reload({ transaction, lock: transaction.LOCK.UPDATE });
       await invoice.reload({ transaction, lock: transaction.LOCK.UPDATE });
       if (invoice.status !== "submitted") throw workflowConflict();
       const beforeState = recordSnapshot(invoice);
       await invoice.update({ status: "returned", remarks: remarks.trim() }, { transaction });
       await audit(actorAudit(req, { actionType: "invoice.returned", entityRef: "invoice", entityId: invoice.id, summary: `${invoice.invoiceNo} returned for correction.`, beforeState, afterState: invoice.get({ plain: true }) }));
+      await resolveSupplyStageEmails(invoice.deliveryId, { transaction });
     });
     await notifyUsers([invoice.vendor?.userId], {
       type: NOTIFICATION_EVENTS.PAYMENT_STATUS,
@@ -366,6 +371,7 @@ export const certifyInvoice = async (req, res) => {
       );
       await audit(actorAudit(req, { actionType: AUDIT_ACTIONS.INVOICE_CERTIFIED, entityRef: "invoice", entityId: invoice.id, summary: `${invoice.invoiceNo} certified.`, beforeState, afterState: invoice.get({ plain: true }) }));
       await audit(actorAudit(req, { actionType: "payment.prepared", entityRef: "payment", entityId: voucher.id, summary: `${voucher.disbursementNo} prepared for ${invoice.invoiceNo}.`, afterState: voucher.get({ plain: true }) }));
+      await resolveSupplyStageEmails(invoice.deliveryId, { transaction });
     })
   );
 
@@ -468,6 +474,7 @@ export const releasePayment = async (req, res) => {
       { transaction }
     );
     await Invoice.update({ status: "paid" }, { where: { id: payment.invoiceId }, transaction });
+    await resolveSupplyStageEmails(currentInvoice.deliveryId, { transaction });
 
     if (contract) {
       await contract.update(

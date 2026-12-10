@@ -33,7 +33,10 @@ test('shared queue badges, fiscal scope and session recovery stay consistent in 
     const key = url.pathname.slice(4), method = request.method();
     let data = [];
     if (key === '/auth/me') data = { id: userId, name: 'Budget QA', role, roleName: role, departmentId: 1, permissions, themePreference: 'light', loginSessionExpiresAt: deadline, serverTime: Date.now(), mfaVerified: true, mfaEnrollmentRequired: false };
-    else if (key === '/settings') data = { lgu: { name: 'QA Municipality' }, branding: { systemName: 'ProcureNance' }, thresholds: {}, options: {} };
+    else if (key === '/auth/activity') {
+      deadline = Date.now() + 600000;
+      data = { loginSessionExpiresAt: deadline, serverTime: Date.now() };
+    } else if (key === '/settings') data = { lgu: { name: 'QA Municipality' }, branding: { systemName: 'ProcureNance' }, thresholds: {}, options: {} };
     else if (key === '/settings/shortcuts') data = {};
     else if (key === '/my-work') {
       const fiscalYear = url.searchParams.get('fiscalYear');

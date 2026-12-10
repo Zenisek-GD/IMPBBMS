@@ -63,6 +63,11 @@ export const reportDelivery = (contractId, payload) =>
 export const fetchDeliveries = () =>
   apiClient.get('/contracts/deliveries/all').then((res) => res.data)
 
+export const fetchDeliveryTracking = (id, signal) =>
+  apiClient.get(`/contracts/deliveries/${id}/tracking`, { signal }).then((res) => res.data)
+
+export const FULFILLMENT_LABELS = { goods: 'Goods', services: 'Services', works: 'Infrastructure works' }
+
 export const inspectDelivery = (deliveryId, payload) =>
   apiClient.post(`/contracts/deliveries/${deliveryId}/inspect`, payload).then((res) => res.data)
 

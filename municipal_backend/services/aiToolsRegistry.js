@@ -54,6 +54,7 @@ import {
   rankPolicyChunks,
   embedTextWithGemini,
 } from "./policyRag.js";
+import { checkPrebidTiming } from "./dssStatutoryChecks.js";
 import {
   APP_CENTRAL_PERMISSIONS,
   PR_CENTRAL_PERMISSIONS,
@@ -170,7 +171,7 @@ export const AI_TOOL_DECLARATIONS = Object.freeze([
   {
     name: "get_department_and_division_pools",
     description:
-      "Read-only query of enacted Appropriations, parent unallocated pools, and per-Division budget allocations (allocated, programmed, reserved, obligated, disbursed, availableForPlanning, availableToObligate) for a fiscal year and optional department or division.",
+      "Read-only query of enacted appropriations, unobligated and unexpended balances, unpaid obligations, parent unallocated pools, and per-division budget allocations for a fiscal year and optional department or division. Appropriation-level balances are separate from division allocation limits.",
     parameters: {
       type: Type.OBJECT,
       properties: {
@@ -284,7 +285,7 @@ export const AI_TOOL_DECLARATIONS = Object.freeze([
   {
     name: "get_rfq_compliance_status",
     description:
-      "Read-only procedural compliance diagnostic for a single RFQ / ITB solicitation. Checks PhilGEPS minimum posting window (IRR Sec. 50.3 / 34.3), mandatory pre-bid conference floor (IRR Sec. 51.1), Early Procurement Activity award hold (IRR Sec. 7.6), Observer 5-day notice compliance (IRR Sec. 43), TWG & BAC blind evaluation progress, active protests blocking award (IRR Sec. 84), and Two-Failed-Biddings eligibility (IRR Sec. 64 / 35.1). Strictly NEVER exposes sealed bid prices or bidder identities.",
+      "Read-only procedural compliance diagnostic for a single RFQ / ITB solicitation. Checks posting (IRR Sec. 50.3 / 34.3), pre-bid conference requirements (IRR Sec. 51.1 and 51.2), Early Procurement Activity award prerequisites (IRR Sec. 12.4), observer notice (IRR Sec. 43), TWG and BAC blind evaluation progress, active protests blocking award (IRR Sec. 86), and Two-Failed-Biddings review (IRR Sec. 64 / 35.1). Never exposes sealed bid prices or bidder identities.",
     parameters: {
       type: Type.OBJECT,
       properties: {
@@ -454,6 +455,8 @@ async function handleGetDepartmentAndDivisionPools(args = {}, ctx = {}, deps = {
         disbursed: num(line.disbursed),
         unprogrammed: num(line.unprogrammed),
         unobligated: num(line.unobligated),
+        unexpended: num(line.unexpended),
+        unpaidObligations: num(line.unpaid),
         divisionAllocatedTotal: num(line.divisionAllocatedTotal),
         unallocatedParentPool: num(line.unallocatedParentPool),
         divisions: divs,
@@ -470,6 +473,8 @@ async function handleGetDepartmentAndDivisionPools(args = {}, ctx = {}, deps = {
       obligated: sumMoney(lines, (l) => l.obligated),
       disbursed: sumMoney(lines, (l) => l.disbursed),
       unobligated: sumMoney(lines, (l) => l.unobligated),
+      unexpended: sumMoney(lines, (l) => l.unexpended),
+      unpaidObligations: sumMoney(lines, (l) => l.unpaidObligations),
       divisionAllocatedTotal: sumMoney(lines, (l) => l.divisionAllocatedTotal),
       unallocatedParentPool: sumMoney(lines, (l) => l.unallocatedParentPool),
     },
@@ -1255,6 +1260,7 @@ async function handleGetRfqComplianceStatus(args = {}, ctx = {}, deps = {}) {
 
   const abc = num(rfq.abc);
   const category = String(rfq.category ?? "goods").toLowerCase();
+  const modeKey = rfq.mode?.key ?? null;
   const minPostDays = minimumPostingDays(rfq);
   const philgepsPosted = Boolean(rfq.philgepsPostedAt);
   const postingDurationDays =
@@ -1266,14 +1272,18 @@ async function handleGetRfqComplianceStatus(args = {}, ctx = {}, deps = {}) {
     minPostDays === 0 ||
     (philgepsPosted && (postingDurationDays == null || postingDurationDays >= minPostDays));
 
-  const prebidMandatory = Boolean(rfq.prebidRequired) || requiresPrebidConference(abc, lgu, category);
+  const prebidMandatory = Boolean(rfq.prebidRequired) ||
+    (["competitiveBidding", "competitiveDialogue", "limitedSourceBidding", "unsolicitedOffer"].includes(modeKey) &&
+      requiresPrebidConference(abc, lgu, category));
   const prebidRecorded = Boolean(rfq.prebidAt);
-  const prebidLeadDays =
-    rfq.prebidAt && rfq.openingDate
-      ? Math.floor((new Date(rfq.openingDate).getTime() - new Date(rfq.prebidAt).getTime()) / DAY_MS)
-      : null;
-  const prebidCompliant =
-    !prebidMandatory || (prebidRecorded && (prebidLeadDays == null || prebidLeadDays >= 12));
+  const prebidReference = /consult/.test(category) ? "shortlist determination" : "PhilGEPS posting";
+  const prebidTiming = checkPrebidTiming({
+    // The solicitation has no shortlist determination timestamp. Leave that gap unverified.
+    referenceAt: prebidReference === "PhilGEPS posting" ? rfq.philgepsPostedAt : null,
+    conferenceAt: rfq.prebidAt,
+    deadlineAt: rfq.closingDate,
+  });
+  const prebidCompliant = prebidRecorded ? prebidTiming.compliant : !prebidMandatory;
 
   const timelyObserverCount = observerInvitations.filter((inv) => {
     if (!inv.scheduledAt || !inv.invitedAt) return false;
@@ -1290,8 +1300,9 @@ async function handleGetRfqComplianceStatus(args = {}, ctx = {}, deps = {}) {
   const isPreOpening = ["draft", "published", "closed"].includes(rfq.status);
   const sealedFinancialCount = bids.filter((b) => b.financialSealed !== false).length;
   const unsealedFinancialCount = bids.length - sealedFinancialCount;
-  const epaAwardHold = Boolean(rfq.isEarlyProcurement) && (!rfq.appEntry || !rfq.appEntry.appropriationId);
-  const modeKey = rfq.mode?.key ?? null;
+  const epaAwardHold = Boolean(rfq.isEarlyProcurement) && (
+    !rfq.appEntry?.appropriationId || rfq.appEntry?.planStage !== "finalApp" || rfq.appEntry?.status !== "approved"
+  );
 
   const complianceIssues = [];
   if (rfq.postingRequired && !philgepsPosted && !["draft", "cancelled"].includes(rfq.status)) {
@@ -1317,12 +1328,21 @@ async function handleGetRfqComplianceStatus(args = {}, ctx = {}, deps = {}) {
       ruleRef: "IRR Sec. 51.1",
       message: `ABC (₱${abc.toLocaleString("en-PH")}) meets/exceeds the mandatory Pre-Bid Conference floor, but no Pre-Bid date is recorded.`,
     });
-  } else if (prebidMandatory && prebidLeadDays != null && prebidLeadDays < 12) {
+  }
+  if (prebidTiming.tooLate) {
     complianceIssues.push({
       code: "PREBID_LEAD_TIME_SHORT",
       severity: "medium",
-      ruleRef: "IRR Sec. 51.1",
-      message: `Pre-Bid Conference is scheduled only ${prebidLeadDays} calendar days before opening (minimum 12 calendar days required).`,
+      ruleRef: "IRR Sec. 51.2",
+      message: `The pre-bid conference is ${prebidTiming.daysBeforeDeadline} calendar days before the submission deadline (minimum 12).`,
+    });
+  }
+  if (prebidTiming.tooEarly) {
+    complianceIssues.push({
+      code: "PREBID_TOO_EARLY",
+      severity: "medium",
+      ruleRef: "IRR Sec. 51.2",
+      message: `The pre-bid conference is ${prebidTiming.daysAfterReference} calendar days after ${prebidReference} (minimum 7).`,
     });
   }
 
@@ -1330,8 +1350,8 @@ async function handleGetRfqComplianceStatus(args = {}, ctx = {}, deps = {}) {
     complianceIssues.push({
       code: "EPA_AWARD_HOLD",
       severity: "medium",
-      ruleRef: "IRR Sec. 7.6",
-      message: "Early Procurement Activity (EPA) may proceed through evaluation, but NO Notice of Award may be issued until the Appropriation Ordinance is enacted.",
+      ruleRef: "IRR Sec. 12.4",
+      message: "The EPA record does not show both a linked appropriation and an approved Final APP entry. Verify funding approval and effectivity and HoPE approval of the Final APP before award.",
     });
   }
 
@@ -1339,7 +1359,7 @@ async function handleGetRfqComplianceStatus(args = {}, ctx = {}, deps = {}) {
     complianceIssues.push({
       code: "ACTIVE_PROTEST_HOLD",
       severity: "high",
-      ruleRef: "IRR Sec. 84",
+      ruleRef: activeProtests.some((protest) => protest.stage === "protest") ? "IRR Sec. 86" : "IRR Sec. 66.4",
       message: `${activeProtests.length} active Request for Reconsideration / Protest must be formally resolved before any contract award may proceed.`,
     });
   }
@@ -1403,7 +1423,9 @@ async function handleGetRfqComplianceStatus(args = {}, ctx = {}, deps = {}) {
     prebid: {
       prebidMandatory,
       prebidRecorded,
-      prebidLeadDays,
+      prebidLeadDays: prebidTiming.daysBeforeDeadline,
+      prebidDaysAfterReference: prebidTiming.daysAfterReference,
+      prebidReference,
       prebidCompliant,
     },
     sealedBidAndEvaluation: {
@@ -1420,7 +1442,7 @@ async function handleGetRfqComplianceStatus(args = {}, ctx = {}, deps = {}) {
       bacEvaluationsReturned: evaluations.filter((e) => e.status === "returned").length,
       allEvaluationsBlind: evaluations.every((e) => e.blindFlag !== false),
       sealedBidNotice:
-        "Financial bid prices and bidder identities are strictly excluded (RA 12009 IRR Sec. 54.1 & Sec. 58). AI never ranks or selects winning bidders (IRR Sec. 65).",
+        "Financial bid prices and bidder identities are strictly excluded (RA 12009 IRR Sec. 54.1 & Sec. 58). Award recommendation and approval follow IRR Sec. 66.",
     },
     observers: {
       invitationsCount: observerInvitations.length,

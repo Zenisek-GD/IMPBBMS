@@ -21,10 +21,12 @@ export async function projectFinancialPositions(appEntryIds, { transaction, incl
     BudgetControlRequest.findAll({ where: { kind: "closeout", status: "approved", sourceProjectId: { [Op.in]: ids } }, transaction }),
   ]);
   const prIds = prs.map((row) => row.id);
-  const [obligations, rfqs, appropriations] = await Promise.all([
+  const fundingIds = entries.map((entry) => entry.appropriationId).filter(Boolean);
+  const [obligations, rfqs, appropriations, settlements] = await Promise.all([
     prIds.length ? Obligation.findAll(scope("prHeaderId", prIds)) : [],
     Rfq.findAll({ where: { [Op.or]: [{ appEntryId: { [Op.in]: ids } }, { prHeaderId: { [Op.in]: prIds } }] }, transaction }),
-    Appropriation.findAll(scope("id", entries.map((entry) => entry.appropriationId).filter(Boolean))),
+    Appropriation.findAll(scope("id", fundingIds)),
+    BudgetControlRequest.findAll({ where: { kind: "obligationSettlement", status: "approved", sourceAppropriationId: fundingIds }, transaction }),
   ]);
   const appropriationMap = new Map(appropriations.map((row) => [Number(row.id), row]));
   const awards = rfqs.length ? await Award.findAll(scope("rfqId", rfqs.map((row) => row.id))) : [];
@@ -48,6 +50,7 @@ export async function projectFinancialPositions(appEntryIds, { transaction, incl
       invoices: invoices.filter((row) => includeSettlement && (!historical || row.contractId !== archived?.contractId) && contractProject.get(Number(row.contractId)) === id),
       payments: payments.filter((row) => includeSettlement && (!historical || (row.invoiceId !== archived?.invoiceId && row.id !== archived?.paymentId)) && invoiceProject.get(Number(row.invoiceId)) === id),
       closeouts: closeouts.filter((row) => Number(row.sourceProjectId) === id),
+      settlements,
     });
     const projectContracts = contracts.filter((row) => includeSettlement && (!historical || row.id !== archived?.contractId) && awardProject.get(Number(row.awardId)) === id);
     const funding = appropriationMap.get(Number(entry.appropriationId));

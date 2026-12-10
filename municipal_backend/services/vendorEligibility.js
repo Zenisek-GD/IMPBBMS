@@ -72,3 +72,9 @@ export const philgepsDaysRemaining = (vendor, asOf = new Date()) => {
   if (!vendor?.philgepsExpiry) return null;
   return Math.ceil((new Date(vendor.philgepsExpiry) - asOf) / 86400000);
 };
+
+export const demoPlatinumError = (vendor, now = new Date()) => {
+  const today = new Date(now.getTime() + 8 * 3_600_000).toISOString().slice(0, 10);
+  if (vendor?.philgepsMembership === "platinum" && vendor.philgepsRegistrationNo && vendor.philgepsExpiry >= today) return null;
+  return "Ask the BAC to record a current PhilGEPS Platinum certificate before submitting this demo bid.";
+};

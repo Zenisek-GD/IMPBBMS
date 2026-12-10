@@ -28,6 +28,7 @@ const BidOpportunities = lazy(() => import('./pages/supplier/BidOpportunities'))
 const DevelopmentPlanning = lazy(() => import('./pages/planning/DevelopmentPlanning'))
 const BudgetPreparation = lazy(() => import('./pages/budget/BudgetPreparation'))
 const BudgetControls = lazy(() => import('./pages/budget/BudgetControls'))
+const BudgetYearEnd = lazy(() => import('./pages/budget/BudgetYearEnd'))
 const AppEntries = lazy(() => import('./pages/app/AppEntries'))
 const MarketScoping = lazy(() => import('./pages/app/MarketScoping'))
 const MarketScopingForm = lazy(() => import('./pages/app/MarketScopingForm'))
@@ -109,11 +110,10 @@ function App() {
         <Route path="/account/two-factor" element={<MfaEnrollment />} />
 
         <Route element={<AppShell />}>
-          {/* Guide content is shared with every signed-in role. It teaches the
-              workflow without granting permission to perform its actions. */}
           <Route path="/help-guide" element={<HelpGuide />} />
           <Route element={<RoleRoute permission="budget.view" />}>
             <Route path="/budget/controls" element={<BudgetControls />} />
+            <Route path="/budget/year-end" element={<BudgetYearEnd />} />
           </Route>
 
           {/* Every signed-in account has one, whatever the role — it is reached

@@ -1,8 +1,10 @@
 import OptionalWorkflowInput from '../../components/ui/OptionalWorkflowInput'
 import { useEffect, useState, useCallback } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
 import { Truck, CheckCircle2, XCircle } from 'lucide-react'
 import * as contractsApi from '../../api/contracts'
-import { DELIVERY_STATUS_TONES } from '../../api/contracts'
+import { DELIVERY_STATUS_TONES, FULFILLMENT_LABELS } from '../../api/contracts'
+import { usePermissions } from '../../context/usePermissions'
 import DashboardPage from '../../components/ui/DashboardPage'
 import PageHeader from '../../components/ui/PageHeader'
 import Card from '../../components/ui/Card'
@@ -13,6 +15,7 @@ import Pagination from '../../components/ui/Pagination'
 import TableToolbar from '../../components/ui/TableToolbar'
 import SortableTh, { Th } from '../../components/ui/SortableTh'
 import { useTableControls } from '../../components/ui/useTableControls'
+import DeliveryTracking from './DeliveryTracking'
 
 function InspectModal({ delivery, onClose, onDecided }) {
   const [remarks, setRemarks] = useState('')
@@ -43,10 +46,10 @@ function InspectModal({ delivery, onClose, onDecided }) {
   }
 
   return (
-    <Modal title={`Inspect delivery — ${delivery.contractNo}`} onClose={onClose}>
+    <Modal title={`${delivery.fulfillmentType === 'services' ? 'Review service completion' : 'Inspect delivery'} — ${delivery.contractNo}`} onClose={onClose}>
       <p className="mb-3 text-[13px] text-text-secondary">{delivery.description || 'No description given.'}</p>
 
-      <label className="mb-1 block text-xs font-medium tracking-[0.02em] text-text-secondary">
+      {delivery.fulfillmentType !== 'services' && <><label className="mb-1 block text-xs font-medium tracking-[0.02em] text-text-secondary">
         Quantity accepted (note)
       </label>
       <OptionalWorkflowInput
@@ -55,7 +58,7 @@ function InspectModal({ delivery, onClose, onDecided }) {
         onChange={(event) => setNote(event.target.value)}
         placeholder="e.g. 40 of 40 units accepted"
         className="mb-3 w-full rounded border border-border-muted px-4 py-2 text-sm text-navy focus:border-navy focus:outline-none"
-      />
+      /></>}
 
       <label className="mb-1 block text-xs font-medium tracking-[0.02em] text-text-secondary">
         Accepted value (₱) — caps what may be invoiced for this delivery
@@ -66,7 +69,7 @@ function InspectModal({ delivery, onClose, onDecided }) {
         step="0.01"
         value={acceptedValue}
         onChange={(event) => setAcceptedValue(event.target.value)}
-        placeholder="Leave blank to fall back to the contract ceiling"
+        placeholder={delivery.isPartial ? 'Required for this partial report' : 'Leave blank to fall back to the contract ceiling'}
         className="mb-3 w-full rounded border border-border-muted px-4 py-2 text-sm text-navy focus:border-navy focus:outline-none"
       />
 
@@ -112,46 +115,68 @@ function InspectModal({ delivery, onClose, onDecided }) {
 }
 
 export default function Deliveries() {
+  const [params] = useSearchParams()
+  const detailId = /^[1-9]\d*$/.test(params.get('delivery') || '') ? params.get('delivery') : null
+  const permissions = usePermissions()
+  const hasQueue = permissions.hasAny('delivery.report', 'contract.view', 'audit.viewAll')
+  const canInspect = permissions.has('delivery.report')
   const [deliveries, setDeliveries] = useState([])
   const [inspecting, setInspecting] = useState(null)
   const [refreshToken, setRefreshToken] = useState(0)
+  const [queueVersion, setQueueVersion] = useState(null)
+  const [loadError, setLoadError] = useState('')
 
   const refresh = useCallback(() => setRefreshToken((token) => token + 1), [])
 
   useEffect(() => {
+    if (!hasQueue || detailId) return undefined
     let cancelled = false
     contractsApi
       .fetchDeliveries()
       .then((data) => {
-        if (!cancelled) setDeliveries(data)
+        if (!cancelled) { setDeliveries(data); setLoadError(''); setQueueVersion(refreshToken) }
       })
-      .catch(() => {})
+      .catch((issue) => {
+        if (!cancelled) { setLoadError(issue.response?.data?.message || 'The Supply Office queue could not be loaded.'); setQueueVersion(refreshToken) }
+      })
     return () => {
       cancelled = true
     }
-  }, [refreshToken])
+  }, [detailId, hasQueue, refreshToken])
 
-  const awaiting = deliveries.filter((delivery) => delivery.status === 'reported').length
+  const awaiting = deliveries.filter((delivery) => ['reported', 'underInspection'].includes(delivery.status)).length
 
   const table = useTableControls(deliveries, {
-    searchKeys: ['contractNo', 'vendorName', 'description', 'remarks'],
+    searchKeys: ['contractNo', 'deliveryReference', 'vendorName', 'description', 'remarks'],
     filters: [
       { key: 'status', label: 'All statuses' },
-      { key: 'vendorName', label: 'All suppliers' },
+      { key: 'fulfillmentType', label: 'All transaction types',
+        options: Object.entries(FULFILLMENT_LABELS).map(([value, label]) => ({ value, label })) },
     ],
     accessors: { deliveredAt: (delivery) => delivery.deliveredAt ?? null },
   })
   const { pageRows, paginationProps } = table
+  const inspection = inspecting && <InspectModal delivery={inspecting} onClose={() => setInspecting(null)} onDecided={refresh} />
+  if (detailId) return (
+    <>
+      <DeliveryTracking key={detailId} id={detailId} revision={refreshToken} canInspect={canInspect} hasQueue={hasQueue} onInspect={setInspecting} />
+      {inspection}
+    </>
+  )
 
   return (
     <DashboardPage>
       <PageHeader
-        title="Delivery & Acceptance"
-        subtitle="Inspect what suppliers deliver. Acceptance is what unlocks invoicing."
+        title="Supply Office"
+        subtitle="Track reported deliveries and completed services through inspection, acceptance, and payment."
         actions={awaiting > 0 && <Badge tone="warning">{awaiting} awaiting inspection</Badge>}
       />
 
-      <Card title="Deliveries" icon={Truck} bodyClassName="">
+      <Card title="Transaction queue" icon={Truck} bodyClassName="">
+        {!hasQueue ? <p className="p-4 text-sm text-text-secondary">Open a transaction from your contracts or notification to track it.</p>
+          : queueVersion !== refreshToken ? <p role="status" className="p-4 text-sm text-text-secondary">Loading the Supply Office queue…</p>
+          : loadError ? <div role="alert" className="p-4"><p className="mb-2 text-sm text-danger">{loadError}</p><Button variant="secondary" onClick={refresh}>Retry</Button></div>
+          : <>
         {deliveries.length > 0 && (
           <div className="border-b border-border-muted p-4">
             <TableToolbar
@@ -163,8 +188,8 @@ export default function Deliveries() {
         {table.rows.length === 0 ? (
           <p className="px-4 py-8 text-center text-[13px] text-text-faint">
             {table.totalBeforeFilters === 0
-              ? 'Nothing delivered yet.'
-              : 'No deliveries match your search or filters.'}
+              ? 'No delivery or service completion has been reported.'
+              : 'No transactions match your search or filters.'}
           </p>
         ) : (
           <div className="overflow-x-auto">
@@ -173,9 +198,9 @@ export default function Deliveries() {
                 <tr>
                   <SortableTh {...table.sortProps('contractNo')}>Contract</SortableTh>
                   <SortableTh {...table.sortProps('vendorName')}>Supplier</SortableTh>
-                  <SortableTh {...table.sortProps('description')}>Description</SortableTh>
-                  <SortableTh {...table.sortProps('deliveredAt')}>Delivered</SortableTh>
-                  <SortableTh {...table.sortProps('status')}>Status</SortableTh>
+                  <SortableTh {...table.sortProps('description')}>Transaction</SortableTh>
+                  <SortableTh {...table.sortProps('deliveredAt')}>Delivered or completed</SortableTh>
+                  <Th>Stage and responsibility</Th>
                   <Th>Actions</Th>
                 </tr>
               </thead>
@@ -185,7 +210,9 @@ export default function Deliveries() {
                     <td className="px-4 py-3 font-mono text-xs text-navy">{delivery.contractNo}</td>
                     <td className="px-4 py-3 text-[13px] text-text-secondary">{delivery.vendorName}</td>
                     <td className="px-4 py-3 text-[13px] text-navy">
-                      {delivery.description ?? '—'}
+                      <p className="font-semibold">{delivery.deliveryReference || `Record #${delivery.id}`}</p>
+                      <p className="text-xs text-text-secondary">{FULFILLMENT_LABELS[delivery.fulfillmentType] || 'Goods or services (unclassified)'}{delivery.isPartial ? ' · Partial' : ''}</p>
+                      {delivery.description && <p className="mt-1">{delivery.description}</p>}
                       {delivery.remarks && (
                         <p className="mt-1 text-xs text-danger">Remarks: {delivery.remarks}</p>
                       )}
@@ -194,10 +221,18 @@ export default function Deliveries() {
                       {delivery.deliveredAt ? new Date(delivery.deliveredAt).toLocaleDateString() : '—'}
                     </td>
                     <td className="px-4 py-3">
-                      <Badge tone={DELIVERY_STATUS_TONES[delivery.status]}>{delivery.status}</Badge>
+                      <Badge tone={delivery.stage?.overdue ? 'danger' : DELIVERY_STATUS_TONES[delivery.status]}>{delivery.stage?.label || delivery.status}</Badge>
+                      {delivery.stage?.office && <p className="mt-1 text-xs text-text-secondary">{delivery.stage.office}</p>}
+                      {delivery.stage?.assignedCount != null && <p className="mt-0.5 text-xs text-text-secondary">
+                        {delivery.stage.assignedUser || (delivery.stage.assignedCount ? `${delivery.stage.assignedCount} eligible officers` : 'No eligible officer')}
+                      </p>}
+                      {delivery.stage?.hoursPending != null && <p className="mt-0.5 text-xs text-text-secondary">{delivery.stage.hoursPending} h pending</p>}
+                      {delivery.stage?.overdue && <p className="mt-0.5 text-xs font-medium text-danger">{delivery.stage.hoursOverdue < 1 ? 'Under 1 hour' : `${delivery.stage.hoursOverdue} h`} overdue</p>}
                     </td>
                     <td className="px-4 py-3">
-                      {delivery.status === 'reported' && (
+                      <div className="flex flex-wrap items-center gap-2">
+                      <Link className="text-sm font-medium text-accent hover:underline" to={`/deliveries?delivery=${delivery.id}`}>Track transaction</Link>
+                      {canInspect && delivery.stage?.key === 'inspection' && (
                         <Button
                           size="table"
                           variant="info"
@@ -206,19 +241,18 @@ export default function Deliveries() {
                           Inspect
                         </Button>
                       )}
+                      </div>
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
-        )}
-        <Pagination {...paginationProps} label="deliveries" />
+        )}</>}
+        {hasQueue && queueVersion === refreshToken && !loadError && deliveries.length > 0 && <Pagination {...paginationProps} label="deliveries" />}
       </Card>
 
-      {inspecting && (
-        <InspectModal delivery={inspecting} onClose={() => setInspecting(null)} onDecided={refresh} />
-      )}
+      {inspection}
     </DashboardPage>
   )
 }

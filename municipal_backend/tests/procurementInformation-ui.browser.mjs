@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { evidenceStages, evidenceUpdate } from "../services/procurementEvidence.js";
 import fs from "node:fs";
 import path from "node:path";
+import os from "node:os";
 import express from "express";
 import puppeteer from "puppeteer-core";
 
@@ -21,6 +22,7 @@ test("procurement information forms retain explicit answers and conditional fiel
   let role = "departmentRequester", savedApp = null, savedPr = null, savedVendor = null, savedContract = null, postQualification = null, appWrites = 0, informationWrites = 0, receiptWrites = 0;
   const worksheet = { stages: evidenceStages, entries: {}, officialStatus: "locked", sourceStatus: null, supplierMismatch: false };
   let evidenceWrites = 0;
+  let demoProfile = null, demoReceipt = null, receivedMultipart = null;
   const year = new Date(Date.now() + 8 * 3600000).getUTCFullYear(), today = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
   const planned = { id: 10, fiscalYear: year, projectTitle: "Existing synthetic plan", category: "goods", abc: 1000, status: "locked", planCycle: "final", appropriationId: 1, procurementMode: "competitiveBidding", implementingUnitCode: "QA", editable: false };
   const rfq = { id: 1, referenceNo: "ITB-UI-QA", title: "Synthetic solicitation", category: "goods", status: "draft", abc: 1000, modeKey: "competitiveBidding", modeName: "Competitive Bidding", closingDate: new Date(Date.now() + 30 * 864e5).toISOString(), openingDate: new Date(Date.now() + 31 * 864e5).toISOString(), prebidRequired: false, openingVenue: "", procurementContactPerson: "", procurementContactEmail: "", requiredSupplierDocuments: "", scheduleApprovedAt: null, twgRequired: true };
@@ -40,7 +42,10 @@ test("procurement information forms retain explicit answers and conditional fiel
     else if (key === "/reports/pending-counts") data = { counts: {}, queues: {}, generatedAt: new Date().toISOString() };
     else if (key === "/planning/aip-entries") data = [{ id: 1, fiscalYear: year, title: "Synthetic adopted project", goalTitle: "Test development goal", expectedOutput: "Test expected output", implementingUnitId: 1, status: "adopted" }];
     else if (key === "/finance/appropriations") data = [{ id: 1, fiscalYear: year, title: "Synthetic appropriation", ordinanceNo: "QA-ORD", fundLabel: "General fund", expenseClassLabel: "MOOE", amount: 20000, programmed: 1000, unprogrammed: 19000 }];
-    else if (key === "/app-entries/mode-suggestion") data = { suggested: "directAcquisition", rationale: "Synthetic configured threshold", citation: "QA policy" };
+    else if (key === "/app-entries/mode-suggestion") data = {
+      suggested: "directAcquisition", rationale: "Synthetic configured threshold", citation: "QA policy",
+      lgu: { incomeClass: "1st", lguType: "municipality" }, requiresPosting: false,
+    };
     else if (key === "/app-entries/10/evidence") data = worksheet;
     else if (key.startsWith("/app-entries/10/evidence/") && method === "PATCH") {
       const stage = key.split("/").at(-1);
@@ -57,6 +62,17 @@ test("procurement information forms retain explicit answers and conditional fiel
     else if (key === "/bidding/rfqs/1/information") { Object.assign(rfq, JSON.parse(request.postData())); informationWrites++; data = { message: "Solicitation details saved." }; }
     else if (key === "/bidding/rfqs/1/schedule") data = { ...rfq, rfqId: 1, locked: rfq.status !== "draft", approvedAt: null, preparedById: 9, amendments: [] };
     else if (key === "/bidding/rfqs/1/evaluation-plan") data = { plan: null, amendments: [], canAmend: false };
+    else if (key === "/bidding/rfqs/1/abstract") data = { referenceNo: rfq.referenceNo, title: rfq.title, mode: rfq.modeName,
+      abc: rfq.abc, blind: true, closingDate: rfq.closingDate, openedAt: new Date().toISOString(), openedByName: "Test officer",
+      bidsReceived: 1, witnesses: [], entries: [{ blindLabel: "Bidder A", bidderName: null, totalBidPrice: null, status: "opened" }] };
+    else if (key === "/bidding/rfqs/1/bids/request-code") data = { challenge: { reference: "fixture", expiresInMinutes: 5 } };
+    else if (key === "/bidding/rfqs/1/bids/verify-code") data = { reference: "fixture", ticket: "fixture-ticket" };
+    else if (key === "/bidding/rfqs/1/bids" && method === "POST") {
+      receivedMultipart = request.headers()["content-type"];
+      demoReceipt = { id: 82, rfqId: rfq.id, title: rfq.title, referenceNo: rfq.referenceNo, receipt: "DEMO-BID-82", submittedAt: new Date().toISOString(), status: "submitted",
+        envelopes: [{ id: 81, label: "Technical and eligibility envelope" }, { id: 82, label: "Financial envelope" }] };
+      data = demoReceipt;
+    }
     else if (key === "/bidding/rfqs/1/bids") data = { blind: false, complianceRequirements: [], bids: [{ id: 1, vendorName: "Synthetic supplier", vendorId: 1, totalBidPrice: 900, status: postQualification ? "postQualified" : "technicalPassed", evaluations: [{ id: 1, score: 100, status: "submitted", noConflictDeclared: true, declaredAt: new Date().toISOString(), submittedAt: new Date().toISOString(), failureReason: "none", criteriaBreakdown: {} }], postQualifications: postQualification ? [postQualification] : [], evidence: [{ id: 1, docType: "signedBidDocument", filename: "signed-test.pdf" }] }] };
     else if (key === "/bidding/rfqs/1/twg") data = { required: true, assessments: [] };
     else if (key === "/bidding/rfqs/1/evaluation-administration") data = { declaration: { noConflictDeclared: true }, conflicts: [], returns: [] };
@@ -71,8 +87,9 @@ test("procurement information forms retain explicit answers and conditional fiel
     else if (key === "/contracts") data = envelope(savedContract ? [savedContract] : [], url);
     else if (key === "/vendors" && method === "POST") { savedVendor = { ...JSON.parse(request.postData()), id: 1, referenceCode: "VENDOR-UI-QA", registrationStatus: "submitted", documents: [], hasAccount: false }; data = savedVendor; }
     else if (key === "/vendors") data = envelope(savedVendor ? [savedVendor] : [], url);
-    else if (key === "/vendors/me") data = { ...savedVendor, canBid: false };
+    else if (key === "/vendors/me") data = demoProfile ?? { ...savedVendor, canBid: false };
     else if (key === "/bidding/my-quotations") data = [];
+    else if (key === "/bidding/my-bid-envelopes") data = demoReceipt ? [demoReceipt] : [];
     else if (key === "/documents" || key.includes("announcements")) data = [];
     await request.respond({ status: 200, contentType: "application/json", body: JSON.stringify(data) });
   });
@@ -202,12 +219,72 @@ test("procurement information forms retain explicit answers and conditional fiel
     await click("Record verification"); await page.waitForFunction(() => document.body.innerText.includes("Verification recorded.")); assert.equal(postQualification.result, "passed"); assert.equal(postQualification.remarks, "");
     await page.reload({ waitUntil: "networkidle0" }); await page.click('details summary'); assert.match(await body(), /Post-qualification: passed/); assert.match(await body(), /Failure reason: None/); assert.match(await body(), /signed-test.pdf/);
   });
+  await t.test("award practice stages price entry and prints the abstract using only disclosed fields", async () => {
+    role = "bacMember";
+    rfq.status = "evaluated";
+    await page.goto(origin + "/evaluation", { waitUntil: "networkidle0" });
+    await click("Practice MEARB / MARB");
+    await (await field("Approved budget")).type("100");
+    for (const [label, value] of [["A", "95"], ["B", "90"], ["C", "60"]]) {
+      await (await field(`Fictional bidder ${label} quality`)).type(value);
+    }
+    await click("Lock quality scores");
+    await (await field("Fictional bidder A price")).type("90");
+    await (await field("Fictional bidder B price")).type("70");
+    await click("Calculate practice ranking");
+    await page.waitForSelector('[aria-label="Practice ranking"]');
+    const ranked = await page.$eval('[aria-label="Practice ranking"]', (element) => element.innerText);
+    assert.match(ranked, /Fictional bidder B[\s\S]*Fictional bidder A/);
+    assert.doesNotMatch(ranked, /Fictional bidder C/);
+    role = "bacSecretariat";
+    rfq.status = "opened";
+    await page.goto(origin + "/secretariat/rfq", { waitUntil: "networkidle0" });
+    await click("Abstract of bids");
+    const popup = browser.waitForTarget((target) => target.opener() === page.target());
+    await click("Print abstract");
+    const preview = await (await popup).page();
+    await preview.waitForSelector("h1");
+    const text = await preview.$eval("body", (body) => body.innerText);
+    assert.match(text, /BUDGETPRO working copy[\s\S]*Bidder A[\s\S]*Sealed/);
+    assert.doesNotMatch(text, /Synthetic supplier/);
+    if (process.env.PROCUREMENT_PRINT_PREVIEW) await preview.screenshot({ path: process.env.PROCUREMENT_PRINT_PREVIEW, fullPage: true });
+    await preview.close();
+  });
   await t.test("suppliers can read venue, contacts, document requirements and specifications before becoming eligible to bid", async () => {
     role = "vendor"; rfq.status = "published"; rfq.technicalSpecifications = [{ description: "Synthetic item", specifications: "Synthetic technical specification" }];
     await page.goto(origin + "/supplier/opportunities", { waitUntil: "networkidle0" }); await click("View solicitation details"); await page.waitForSelector('[role="dialog"]');
     assert.match(await body(), /QA meeting room/); assert.match(await body(), /contact@example.test/); assert.match(await body(), /Applicable synthetic documents/); assert.match(await body(), /Synthetic technical specification/);
     assert.equal(await page.evaluate(() => [...document.querySelectorAll("button")].filter((button) => button.textContent.trim() === "Submit bid").length), 0, "Reading requirements must not grant bidding eligibility");
     await page.setViewport({ width: 390, height: 844 }); assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true); await click("Close");
+  });
+  await t.test("a supplier submits both PDFs together and can reopen the demo receipt", async () => {
+    await page.setViewport({ width: 1280, height: 900 });
+    rfq.demoBidEnvelopes = true;
+    demoProfile = { canBid: true, registrationStatus: "verified", philgepsMembership: "platinum", philgepsRegistrationNo: "QA-PLATINUM", philgepsExpiry: `${year + 1}-12-31` };
+    const pdfs = ["technical", "financial"].map((part) => path.join(os.tmpdir(), `budgetpro-${process.pid}-${part}.pdf`));
+    try {
+      pdfs.forEach((file, index) => fs.writeFileSync(file, `%PDF-1.4\nFixture ${index}\n%%EOF`));
+      await page.goto(origin + "/supplier/opportunities", { waitUntil: "networkidle0" });
+      await page.waitForFunction(() => document.body.innerText.includes('Recorded PhilGEPS membership'), { timeout: 8000 });
+      await click("Submit bid");
+      await page.type('[role="dialog"] input[type="number"]', "900");
+      const technical = await field("Envelope 1");
+      const financial = await field("Envelope 2");
+      await technical.uploadFile(pdfs[0]);
+      assert.equal(await page.evaluate(() => [...document.querySelectorAll('[role="dialog"] button')].find((button) => button.textContent.includes('Send verification code')).disabled), true);
+      await financial.uploadFile(pdfs[1]);
+      await click("Send verification code");
+      await page.waitForSelector('input[aria-label="Digit 1 of 6"]');
+      await page.keyboard.type('123456');
+      await page.waitForFunction(() => document.body.innerText.includes('Both demo envelopes received. Receipt DEMO-BID-82.'), { timeout: 8000 });
+      assert.match(receivedMultipart, /^multipart\/form-data; boundary=/);
+      await page.reload({ waitUntil: "networkidle0" });
+      assert.match(await body(), /My demo bid receipts[\s\S]*DEMO-BID-82[\s\S]*Technical and eligibility envelope[\s\S]*Financial envelope/);
+    } catch (error) {
+      throw new Error(`Demo bid browser state at ${page.url()}\n${await body()}`, { cause: error });
+    } finally {
+      for (const file of pdfs) if (fs.existsSync(file)) fs.unlinkSync(file);
+    }
   });
   assert.deepEqual(errors, []);
 });

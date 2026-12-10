@@ -40,11 +40,13 @@ const sharedRecordLinks = [
   { label: 'Development Plan & AIP', href: '/planning', icon: Target },
   { label: 'Budget Preparation', href: '/budget/preparation', icon: Landmark },
   { label: 'Allocations & Transfers', href: '/budget/controls', icon: PiggyBank },
+  { label: 'Savings & Year-End', href: '/budget/year-end', icon: CalendarClock },
   { label: 'Appropriation Ledger', href: '/budget/appropriations', icon: Landmark },
   { label: 'Market Scoping', href: '/market-scoping', icon: TrendingUp },
   { label: 'Annual Procurement Plan', href: '/app-entries', icon: ClipboardList },
   { label: 'Purchase Requisitions', href: '/purchase-requisitions', icon: FileText },
   { label: 'Invoices', href: '/invoices', icon: Receipt },
+  { label: 'Supply Office', href: '/deliveries', icon: Truck },
 ]
 
 export function applyRecordPermissions(sections, permissions = []) {
@@ -53,7 +55,8 @@ export function applyRecordPermissions(sections, permissions = []) {
     items: section.items.filter((item) => canReadRecordPage(item.href, permissions) !== false),
   })).filter((section) => section.items.length > 0)
   const existing = new Set(visible.flatMap((section) => section.items.map((item) => item.href)))
-  const additional = sharedRecordLinks.filter((item) => canReadRecordPage(item.href, permissions) && !existing.has(item.href))
+  const additional = sharedRecordLinks.filter((item) => canReadRecordPage(item.href, permissions) && !existing.has(item.href) &&
+    (item.href !== '/deliveries' || ['delivery.report', 'contract.view', 'audit.viewAll'].some((permission) => permissions.includes(permission))))
   return additional.length ? [...visible, { heading: 'Records', items: additional }] : visible
 }
 
@@ -424,7 +427,7 @@ export const ROLE_NAV = {
       {
         heading: 'Implementation',
         items: [
-          { label: 'Deliveries', href: '/deliveries', icon: Truck, shortcut: 'Alt+6' },
+          { label: 'Supply Office', href: '/deliveries', icon: Truck, shortcut: 'Alt+6' },
           { label: 'Pending Items', href: '/pending-items', icon: Package, shortcut: 'Alt+7' },
         ],
       },
@@ -454,7 +457,7 @@ export const ROLE_NAV = {
       {
         heading: 'Implementation',
         items: [
-          { label: 'Deliveries', href: '/deliveries', icon: Truck, shortcut: 'Alt+6' },
+          { label: 'Supply Office', href: '/deliveries', icon: Truck, shortcut: 'Alt+6' },
           { label: 'Pending Items', href: '/pending-items', icon: Package, shortcut: 'Alt+7' },
         ],
       },

@@ -5,6 +5,7 @@ import { fiscalYearFilter } from "../services/financialCalculations.js";
 
 export const listReportCatalog = (req, res) => res.json(REPORTS.filter((report) => canReadReport(report, req.permissions)).map((report) => ({
   key: report.key, title: report.title, columns: columnsForReport(report),
+  officialForm: report.officialForm,
   canExport: report.source !== "audit" || req.permissions.has("audit.export"),
 })));
 
@@ -34,7 +35,7 @@ export async function getReport(req, res) {
       return res.send(`\uFEFF${columns.map((column) => csvCell(column.label)).join(",")}\r\n${rows.map((row) => columns.map((column) => csvCell(row[column.key])).join(",")).join("\r\n")}\r\n`);
     }
   }
-  const filterKeys = ["year", "category", "method", "status", "department", "bidder", "action", "attempt", "outcome"];
+  const filterKeys = ["year", "category", "method", "status", "department", "bidder", "action", "attempt", "outcome", "planStage"];
   const filters = Object.fromEntries(filterKeys.filter((key) => columns.some((column) => column.key === key) || key === "year").map((key) => [key, [...new Set(rawRows.map((row) => row[key]).filter((value) => value != null && value !== ""))].sort((a, b) => String(a).localeCompare(String(b), undefined, { numeric: true }))]));
-  return res.json({ fiscalYear: year ?? "all", key: report.key, title: report.title, generatedAt: new Date().toISOString(), timezone: "Asia/Manila", columns, rows: (format === "print" ? rows : rows.slice((page - 1) * pageSize, page * pageSize)).map(project), total: rows.length, page, pageSize, filters });
+  return res.json({ fiscalYear: year ?? "all", key: report.key, title: report.title, officialForm: report.officialForm, generatedAt: new Date().toISOString(), timezone: "Asia/Manila", columns, rows: (format === "print" ? rows : rows.slice((page - 1) * pageSize, page * pageSize)).map(project), total: rows.length, page, pageSize, filters });
 }

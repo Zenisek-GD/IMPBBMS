@@ -38,6 +38,35 @@ const STATUS_TONES = {
   blacklisted: 'danger',
 }
 
+function MembershipModal({ vendor, onClose, onSaved }) {
+  const [membership, setMembership] = useState(vendor.philgepsMembership ?? '')
+  const [number, setNumber] = useState(vendor.philgepsRegistrationNo ?? '')
+  const [expiry, setExpiry] = useState(vendor.philgepsExpiry ?? '')
+  const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
+  const field = 'mt-1 block w-full rounded border border-border-muted bg-surface px-3 py-2'
+  return <Modal title="PhilGEPS membership" subtitle={vendor.businessName} onClose={onClose}>
+    <form className="space-y-4 text-sm" onSubmit={async (event) => {
+      event.preventDefault()
+      setSaving(true); setError('')
+      try {
+        await biddingApi.updatePhilgepsMembership(vendor.id, { philgepsMembership: membership || null, philgepsRegistrationNo: number, philgepsExpiry: membership === 'red' ? null : expiry })
+        onSaved()
+      } catch (issue) {
+        setError(issue.response?.data?.message || 'Could not save the membership.')
+      } finally { setSaving(false) }
+    }}>
+      <label className="block">Recorded membership<select value={membership} onChange={(event) => setMembership(event.target.value)} className={field}>
+        <option value="">Not recorded</option><option value="red">Red</option><option value="platinum">Platinum</option>
+      </select></label>
+      <label className="block">PhilGEPS registration number<input maxLength={60} required={Boolean(membership)} value={number} onChange={(event) => setNumber(event.target.value)} className={field} /></label>
+      {membership !== 'red' && <label className="block">Platinum certificate expiry<input type="date" required={membership === 'platinum'} value={expiry} onChange={(event) => setExpiry(event.target.value)} className={field} /></label>}
+      {error && <p role="alert" className="text-danger">{error}</p>}
+      <div className="flex justify-end gap-2"><Button type="button" variant="secondary" onClick={onClose}>Cancel</Button><Button type="submit" disabled={saving}>{saving ? 'Saving…' : 'Save membership'}</Button></div>
+    </form>
+  </Modal>
+}
+
 // The state of an outstanding invitation, so an officer can tell "invited and
 // waiting" from "opened but not finished" from "expired, needs resending".
 const INVITATION_LABELS = {
@@ -540,6 +569,7 @@ export default function VendorVerification() {
   const canOpenReview = canIntake || canDecideEligibility
 
   const [reviewing, setReviewing] = useState(null)
+  const [membershipVendor, setMembershipVendor] = useState(null)
   const [recording, setRecording] = useState(false)
   const [creatingFor, setCreatingFor] = useState(null)
   const [resendingId, setResendingId] = useState(null)
@@ -782,6 +812,8 @@ export default function VendorVerification() {
                       <Badge tone={STATUS_TONES[vendor.registrationStatus]}>
                         {vendor.registrationStatus}
                       </Badge>
+                      <p className="mt-1 text-xs text-text-secondary">PhilGEPS {vendor.philgepsMembership === 'platinum' ? 'Platinum' : vendor.philgepsMembership === 'red' ? 'Red' : 'not recorded'}</p>
+                      {vendor.philgepsMembership === 'platinum' && vendor.philgepsExpiry && <p className="text-xs text-text-secondary">Certificate expires {vendor.philgepsExpiry}</p>}
                       {vendor.submittedAt && (
                         <p className="mt-1 text-[10.5px] text-text-faint">
                           {formatDate(vendor.submittedAt)}
@@ -825,6 +857,7 @@ export default function VendorVerification() {
 
                     <td className="px-4 py-3">
                       <div className="flex flex-col items-start gap-1.5">
+                        {canDecideEligibility && <Button size="table" variant="secondary" onClick={() => setMembershipVendor(vendor)}>Record PhilGEPS membership</Button>}
                         {canOpenReview && vendor.registrationStatus === 'submitted' && (
                           <Button
                             size="table"
@@ -878,6 +911,7 @@ export default function VendorVerification() {
           onCreated={refresh}
         />
       )}
+      {membershipVendor && <MembershipModal vendor={membershipVendor} onClose={() => setMembershipVendor(null)} onSaved={() => { setMembershipVendor(null); refresh() }} />}
     </DashboardPage>
   )
 }

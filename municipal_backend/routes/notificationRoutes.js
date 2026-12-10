@@ -1,6 +1,7 @@
 import express from "express";
 import {
   listMyNotifications,
+  streamMyNotifications,
   markRead,
   markAllRead,
 } from "../controllers/notificationController.js";
@@ -18,6 +19,7 @@ router.use(async (req, res, next) => {
 });
 
 router.get("/", listMyNotifications);
+router.get("/live", streamMyNotifications);
 router.post("/:id/read", markRead);
 router.post("/read-all", markAllRead);
 

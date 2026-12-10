@@ -129,6 +129,10 @@ export const DSS_ROUTE_CATALOG = {
       'internalAuditor',
     ],
   },
+  '/deliveries': {
+    label: 'Supply Office transaction',
+    allow: [],
+  },
   '/protests': {
     label: 'Protests',
     allow: ['vendor', 'bacChairperson', 'bacViceChairperson', 'bacMember', 'hope', 'bacSecretariat', 'internalAuditor'],
@@ -157,7 +161,9 @@ const LEGACY_ROUTE_REMAPS = {
 }
 
 const normalizeCatalogLookup = (rawPath) => {
-  const basePath = String(rawPath ?? '').split('?')[0].trim()
+  const path = String(rawPath ?? '').trim()
+  const basePath = path.split('?')[0]
+  if (/^\/deliveries\?delivery=[1-9]\d*$/.test(path)) return { catalogKey: '/deliveries', resolvedPath: path }
   if (DSS_ROUTE_CATALOG[basePath]) return { catalogKey: basePath, resolvedPath: basePath }
   if (/^\/market-scoping\/\d+$/.test(basePath)) {
     return { catalogKey: '/market-scoping', resolvedPath: basePath }

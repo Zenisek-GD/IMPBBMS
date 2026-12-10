@@ -15,6 +15,8 @@ test('schedule approval, immutable publication, amendment review, propagation an
   await m.sequelize.sync();
   const schedule = await import('../controllers/procurementScheduleController.js');
   const bidding = await import('../controllers/biddingController.js');
+  const conferences = await import('../controllers/conferenceController.js');
+  const { requiresConferenceRecording } = await import('../services/conferenceSchedulePolicy.js');
   const notices = await import('../controllers/announcementController.js');
   const { releaseScheduledAnnouncements } = await import('../models/announcementModel.js');
   const { migrateProcurementSchedule } = await import('../services/migrateProcurementSchedule.js');
@@ -36,6 +38,28 @@ test('schedule approval, immutable publication, amendment review, propagation an
   const rfq = await m.Rfq.create({ referenceNo: 'ITB-SCHEDULE-1', title: 'Official Schedule', category: 'goods', abc: 1000, closingDate: '2031-06-20T01:00:00Z', openingDate: '2031-06-20T02:00:00Z', prebidRequired: true, prebidAt: '2031-06-10T01:00:00Z', prebidVenue: 'Municipal Hall', status: 'draft', schedulePreparedById: secretary.id, procurementModeId: mode.id });
   await m.ProcurementAttempt.create({ rfqId: rfq.id, projectKey: `rfq:${rfq.id}`, attemptNumber: 1, status: 'ongoing', startedAt: new Date() });
   const doc = await m.Document.create({ filename: 'Amendment.pdf', mimeType: 'application/pdf', sizeBytes: 4, content: Buffer.from('%PDF'), checksum: 'a'.repeat(64), entityRef: 'rfq', entityId: rfq.id, uploadedAt: new Date(), uploadedById: secretary.id });
+
+  await t.test('covered bid openings require recording and keep a five-year archive reference', async () => {
+    assert.equal(requiresConferenceRecording({ category: 'goods', abc: 10_000_000 }, mode.key), false);
+    assert.equal(requiresConferenceRecording({ category: 'consulting', abc: 5_000_001 }, mode.key), true);
+    assert.equal(requiresConferenceRecording({ category: 'infrastructure', abc: 20_000_001 }, 'smallValueProcurement'), false);
+    const past = new Date(Date.now() - 180_000);
+    const covered = await m.Rfq.create({ referenceNo: 'ITB-RECORDING', title: 'Recording test', category: 'goods', abc: 10_000_001, closingDate: past, openingDate: past, procurementModeId: mode.id, status: 'closed' });
+    await m.Bid.create({ rfqId: covered.id, status: 'submitted', totalBidPrice: 8_000_000, submittedAt: past });
+    await assert.rejects(call(bidding.openBids, secretary, { id: covered.id }), /confirm that video recording/);
+    const session = (await call(conferences.scheduleSession, secretary, {}, { rfqId: covered.id, purpose: 'opening' })).body;
+    assert.equal(session.recordingRequired, true);
+    await assert.rejects(call(conferences.updateSession, secretary, { id: session.id }, { status: 'inProgress' }), /recording has started/);
+    await call(conferences.updateSession, secretary, { id: session.id }, { status: 'inProgress', recordingStarted: true });
+    assert.equal((await call(bidding.openBids, secretary, { id: covered.id })).status, 200);
+    await assert.rejects(call(conferences.updateSession, secretary, { id: session.id }, { status: 'completed' }), /archive reference/);
+    const completed = (await call(conferences.updateSession, secretary, { id: session.id }, { status: 'completed', recordingReference: 'QA-video-archive-1' })).body;
+    assert.equal(completed.recordingEvidence.reference, 'QA-video-archive-1');
+    assert.equal(new Date(completed.recordingEvidence.retainUntil).getUTCFullYear(), new Date(completed.endedAt).getUTCFullYear() + 5);
+    await assert.rejects(call(conferences.updateSession, secretary, { id: session.id }, { status: 'completed', recordingReference: 'replacement' }), /completing the conference/);
+    const basicList = (await call(conferences.listSessions, chair)).body;
+    assert.equal(basicList.find((row) => row.id === session.id).recordingEvidence, undefined);
+  });
 
   await t.test('normal RFQ creation saves one complete authoritative schedule', async () => {
     const pr = await m.PrHeader.create({ prNumber: 'PR-SCHEDULE-NEW', dateRequired: '2031-07-01', status: 'approved', totalAmount: 1000, procurementModeId: mode.id });

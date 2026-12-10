@@ -87,6 +87,7 @@ export const Appropriation = sequelize.define(
 
     title: { type: DataTypes.STRING, allowNull: false },
     amount: { type: DataTypes.DECIMAL(15, 2), allowNull: false },
+    originalAmount: { type: DataTypes.DECIMAL(15, 2), allowNull: true },
 
     // draft   — being prepared, cannot be charged against
     // enacted — the ordinance has passed; this is the only chargeable state
@@ -128,6 +129,12 @@ Appropriation.belongsTo(Department, { as: "office", foreignKey: "departmentId" }
 Department.hasMany(Appropriation, { foreignKey: "departmentId" });
 
 Appropriation.belongsTo(User, { as: "recordedBy", foreignKey: "recordedById" });
+
+Appropriation.beforeSave((row) => {
+  if (row.status !== "draft" && row.originalAmount == null) {
+    row.originalAmount = row.previous("status") === "enacted" ? row.previous("amount") ?? row.amount : row.amount;
+  }
+});
 
 // ── OBLIGATION ───────────────────────────────────────────────────────────────
 // The Obligation Request and Status. When the Budget Officer certifies that

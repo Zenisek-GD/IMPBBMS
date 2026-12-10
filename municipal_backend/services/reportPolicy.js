@@ -7,6 +7,8 @@ export const REPORTS = [
   ["procurement-summary", "Procurement Summary", "procurement"],
   ["procurement-status", "Procurement Status Report", "procurement"],
   ["procurement-plans", "Procurement Plan Report", "plans"],
+  ["office-ppmp-worksheet", "Office PPMP Working Copy", "ppmp", "https://www.gppb.gov.ph/wp-content/uploads/2025/08/NGPA_PPMP.pdf"],
+  ["consolidated-app-worksheet", "Consolidated APP Working Copy", "consolidatedApp", "https://www.gppb.gov.ph/wp-content/uploads/2025/10/NGPA_Indicative-Final-Updated-APP.pdf"],
   ["bidding-activities", "Bidding Activities Report", "procurement"],
   ["bidder-participation", "Bidder Participation Report", "bids"],
   ["bid-evaluation", "Bid Evaluation Report", "evaluations"],
@@ -18,12 +20,12 @@ export const REPORTS = [
   ["awarded-contracts", "Awarded Contracts Report", "contracts"],
   ["procurement-timeline", "Procurement Timeline Report", "timeline"],
   ["audit-trail", "Audit Trail Report", "audit"],
-].map(([key, title, source]) => ({ key, title, source }));
+].map(([key, title, source, officialForm]) => ({ key, title, source, officialForm }));
 
 export function canReadReport(report, permissions) {
   if (!report) return false;
   if (report.source === "budget") return permissions.has("budget.view");
-  if (report.source === "plans") return anyPermission(permissions, ["app.view", "app.viewPublished"]);
+  if (["plans", "ppmp", "consolidatedApp"].includes(report.source)) return anyPermission(permissions, ["app.view", "app.viewPublished"]);
   if (report.source === "audit") return anyPermission(permissions, ["audit.viewAll", "audit.viewLogs"]);
   if (report.source === "contracts") return anyPermission(permissions, ["contract.view", "contract.viewPublished", "delivery.submitInvoice"]);
   if (["evaluations", "twg", "bids"].includes(report.source)) {
@@ -65,7 +67,7 @@ export function filterReportRows(rows, query, columns) {
   }
   if (from && to && Date.parse(from) > Date.parse(to)) throw Object.assign(new Error("The end date must be on or after the start date."), { status: 400 });
   const fieldKeys = columns.map((column) => column.key);
-  const exact = ["year", "category", "method", "status", "department", "bidder", "action", "attempt", "outcome"];
+  const exact = ["year", "category", "method", "status", "department", "bidder", "action", "attempt", "outcome", "planStage"];
   const search = String(query.search || "").trim().toLocaleLowerCase();
   const filtered = rows.filter((row) => {
     if (from && (!row.date || Date.parse(row.date) < Date.parse(from))) return false;

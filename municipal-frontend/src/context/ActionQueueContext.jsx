@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useLocation } from 'react-router-dom'
 import { useAuth } from './useAuth'
 import { ActionQueueContext } from './action-queue-context'
@@ -19,6 +19,7 @@ const EMPTY = { items: [], total: 0, counts: {}, queues: {}, overdue: 0, urgent:
 export function ActionQueueProvider({ children }) {
   const { user } = useAuth()
   const userId = user?.id
+  const isSupplier = user?.role === 'vendor'
   const permissionKey = `${user?.role ?? ''}:${(user?.permissions ?? []).join(',')}`
   const location = useLocation()
   const [selection, setSelection] = useState(() => ({ userId: userId, year: initialYear(userId) }))
@@ -26,7 +27,9 @@ export function ActionQueueProvider({ children }) {
   const [snapshot, setSnapshot] = useState(null)
   const [inbox, setInbox] = useState(null)
   const [attempt, setAttempt] = useState(0)
+  const refreshInbox = useRef(null)
   const refresh = useCallback(() => setAttempt((value) => value + 1), [])
+  const refreshNotifications = useCallback(() => { refreshInbox.current?.() }, [])
   const setFiscalYear = useCallback((value) => {
     const year = value === 'all' ? 'all' : Number(value)
     if (year !== 'all' && (!Number.isInteger(year) || year < 1900 || year > 9999)) return
@@ -48,11 +51,61 @@ export function ActionQueueProvider({ children }) {
       .catch((error) => {
         if (!controller.signal.aborted) setSnapshot({ userId, permissionKey, fiscalYear, data: EMPTY, error: error.response?.data?.message || 'Your action list could not be refreshed.' })
       })
-    apiClient.get('/notifications', { params: { limit: 30 }, signal: controller.signal })
-      .then(({ data }) => { if (!controller.signal.aborted) setInbox({ userId: userId, ...data }) })
-      .catch(() => { /* Tasks remain usable if historical updates fail. */ })
     return () => controller.abort()
   }, [userId, permissionKey, fiscalYear, attempt, location.pathname])
+
+  useEffect(() => {
+    if (!userId) return undefined
+    const controller = new AbortController()
+    const stream = isSupplier ? notificationsApi.connectNotificationStream() : null
+    let lastRefresh = Date.now()
+    let refreshing = false
+    let refreshQueued = false
+    const syncInbox = async () => {
+      if (controller.signal.aborted) return
+      if (refreshing) {
+        refreshQueued = true
+        return
+      }
+      refreshing = true
+      lastRefresh = Date.now()
+      try {
+        const data = await notificationsApi.fetchNotifications({ limit: 30 }, controller.signal)
+        if (!controller.signal.aborted) setInbox({ userId, ...data, error: '' })
+      } catch {
+        if (!controller.signal.aborted) {
+          setInbox((previous) => ({
+            ...(previous?.userId === userId ? previous : {}),
+            userId,
+            error: 'Notifications could not be refreshed.',
+          }))
+        }
+      } finally {
+        refreshing = false
+        if (refreshQueued) {
+          refreshQueued = false
+          syncInbox()
+        }
+      }
+    }
+    refreshInbox.current = syncInbox
+    stream?.addEventListener('open', syncInbox)
+    stream?.addEventListener('inbox-changed', syncInbox)
+    const timer = isSupplier ? setInterval(() => {
+      const streamOpen = stream && stream.readyState === EventSource.OPEN
+      if (!refreshing && !document.hidden && (!streamOpen || Date.now() - lastRefresh >= 30_000)) syncInbox()
+    }, 5_000) : undefined
+    return () => {
+      refreshInbox.current = null
+      controller.abort()
+      stream?.close()
+      clearInterval(timer)
+    }
+  }, [userId, isSupplier])
+
+  useEffect(() => {
+    refreshNotifications()
+  }, [userId, isSupplier, attempt, location.pathname, refreshNotifications])
 
   useEffect(() => {
     let debounce
@@ -73,11 +126,14 @@ export function ActionQueueProvider({ children }) {
 
   const active = snapshot?.userId === userId && snapshot?.fiscalYear === fiscalYear && snapshot?.permissionKey === permissionKey
   const data = active ? snapshot.data : EMPTY
-  const markRead = async (id) => { await notificationsApi.markRead(id); refresh() }
-  const markAllRead = async () => { await notificationsApi.markAllRead(); refresh() }
+  const markRead = async (id) => { await notificationsApi.markRead(id); refreshNotifications() }
+  const markAllRead = async () => { await notificationsApi.markAllRead(); refreshNotifications() }
   return <ActionQueueContext.Provider value={{
     ...data, fiscalYear, setFiscalYear, refresh, loading: !active, error: active ? snapshot.error : '',
     notifications: inbox?.userId === userId ? inbox.notifications ?? [] : [],
-    unreadCount: inbox?.userId === userId ? inbox.unreadCount ?? 0 : 0, markRead, markAllRead,
+    unreadCount: inbox?.userId === userId ? inbox.unreadCount ?? 0 : 0,
+    notificationsLoading: inbox?.userId !== userId,
+    notificationsError: inbox?.userId === userId ? inbox.error : '',
+    refreshNotifications, markRead, markAllRead,
   }}>{children}</ActionQueueContext.Provider>
 }

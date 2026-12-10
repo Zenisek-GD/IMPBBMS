@@ -31,6 +31,7 @@ export const Vendor = sequelize.define("Vendor", {
   // actually collects, and it is valid for one year (Sec. 20.2.9(b)).
   philgepsRegistrationNo: { type: DataTypes.STRING, allowNull: true },
   philgepsExpiry: { type: DataTypes.DATEONLY, allowNull: true },
+  philgepsMembership: { type: DataTypes.ENUM("red", "platinum"), allowNull: true },
 
   // ── Tax profile ────────────────────────────────────────────────────────────
   // Government is a withholding agent: it does not pay a supplier the full

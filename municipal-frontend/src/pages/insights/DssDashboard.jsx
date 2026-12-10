@@ -1,10 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
+import { AlertTriangle, BarChart3, CalendarDays, CircleHelp, ClipboardList, Copy, Gavel, Info, MoreHorizontal, Printer, RefreshCw, ShieldAlert, SlidersHorizontal, TrendingUp, Users, Wallet } from 'lucide-react'
 import FiscalYearFilter from '../../components/ui/FiscalYearFilter'
 import { useActionQueue } from '../../context/useActionQueue'
 import { useAuth } from '../../context/useAuth'
 import { usePermissions } from '../../context/usePermissions'
-import { BarChart3, TrendingUp, Users, Gavel, AlertTriangle, Info, ShieldAlert, HelpCircle, SlidersHorizontal } from 'lucide-react'
-import * as insightsApi from '../../api/insights'
 import { FLAG_TONES, FLAG_LABELS } from '../../api/insights'
 import DashboardPage from '../../components/ui/DashboardPage'
 import PageHeader from '../../components/ui/PageHeader'
@@ -16,86 +15,81 @@ import Pagination from '../../components/ui/Pagination'
 import TableToolbar from '../../components/ui/TableToolbar'
 import SortableTh from '../../components/ui/SortableTh'
 import { useTableControls } from '../../components/ui/useTableControls'
+import { useBudgetProAssistant } from '../../components/ai/useBudgetProAssistant'
+import { fiscalLabel, rankedFindings, peso } from '../../components/ai/dssWorkspace'
 import RiskSignalsCard from './RiskSignalsCard'
+import { PriorityFindings } from './DssFindings'
 import ExecutionRunwayCard from './ExecutionRunwayCard'
-import AiAdvisoryPanel from './AiAdvisoryPanel'
+import DssExecutiveBrief from './DssExecutiveBrief'
 import MethodologyModal from '../../components/ai/MethodologyModal'
-import WhatIfBudgetSandboxModal from '../../components/ai/WhatIfBudgetSandboxModal'
 
-const peso = (value) => `₱${Number(value ?? 0).toLocaleString('en-PH', { maximumFractionDigits: 0 })}`
+const compactPeso = (value) => `₱${Number(value ?? 0).toLocaleString('en-PH', { notation: 'compact', maximumFractionDigits: 2 })}`
+const percent = (ratio) => `${(Number(ratio ?? 0) * 100).toFixed(1)}%`
 
-const compactPeso = (value) => {
-  const n = Number(value ?? 0)
-  if (n >= 1_000_000_000) return `₱${(n / 1_000_000_000).toFixed(2)}B`
-  if (n >= 1_000_000) return `₱${(n / 1_000_000).toFixed(2)}M`
-  return peso(n)
+function SummaryCard({ icon: Icon, label, value, detail, tone = 'text-navy' }) {
+  return (
+    <div className="min-w-0 rounded-xl border border-border-muted bg-surface p-3.5 shadow-sm sm:p-4">
+      <div className="flex items-center gap-2.5">
+        <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-accent/10 text-accent"><Icon size={16} aria-hidden /></span>
+        <h2 className="text-xs font-semibold text-text-secondary sm:text-sm">{label}</h2>
+      </div>
+      <p className={`mt-2.5 text-xl leading-tight font-semibold tabular-nums sm:text-2xl ${tone}`}>{value}</p>
+      <p className="mt-1.5 text-xs leading-relaxed text-text-secondary">{detail}</p>
+    </div>
+  )
+}
+
+function BudgetChart({ headline }) {
+  const entries = [
+    ['Gross expenses', headline.totalGrossExpenses, headline.utilisationRatio, 'success'],
+    ['Obligations', headline.totalObligated, headline.obligationRate, 'navy'],
+    ['Unallocated balance', headline.totalAvailable, headline.totalAvailable / headline.totalAppropriated, 'warning'],
+  ]
+  return (
+    <section className="rounded-2xl border border-border-muted bg-surface p-4 shadow-sm sm:p-5" aria-labelledby="budget-utilisation-chart">
+      <h2 id="budget-utilisation-chart" className="flex items-center gap-2 text-lg font-semibold text-navy"><BarChart3 size={19} className="text-accent" aria-hidden /> Budget utilisation</h2>
+      {Number(headline.totalAppropriated) > 0 ? (
+        <>
+          <p className="mt-1 text-sm text-text-secondary">Share of {peso(headline.totalAppropriated)} appropriated</p>
+          <ul className="mt-4 space-y-3">
+            {entries.map(([label, value, ratio, tone]) => (
+              <li key={label}>
+                <div className="mb-1.5 flex flex-wrap items-baseline justify-between gap-x-2 text-xs">
+                  <span className="font-medium text-navy">{label}</span>
+                  <span className="text-text-secondary tabular-nums">{peso(value)} · {percent(ratio)}</span>
+                </div>
+                <ProgressRow percent={ratio * 100} tone={tone} />
+              </li>
+            ))}
+          </ul>
+          <p className="mt-3 text-xs leading-relaxed text-text-secondary">Each bar is measured independently against appropriations.</p>
+        </>
+      ) : <p className="mt-4 rounded-lg bg-sidebar/50 p-3 text-sm text-text-secondary">Waiting for enacted appropriations in this view.</p>}
+    </section>
+  )
 }
 
 export default function DssDashboard() {
-  const [data, setData] = useState(null)
-  const [error, setError] = useState('')
   const [detailTab, setDetailTab] = useState('risks')
   const [showMethodology, setShowMethodology] = useState(false)
-  const [sandboxModal, setSandboxModal] = useState({ open: false, initialSelection: null })
-  const advisorRef = useRef(null)
   const detailsRef = useRef(null)
+  const briefRef = useRef(null)
+  const actionsRef = useRef(null)
+  const toolbarRef = useRef(null)
   const { fiscalYear, setFiscalYear } = useActionQueue()
   const { user } = useAuth()
   const permissions = usePermissions()
   const canViewMethodology = permissions.has('dss.viewMethodology')
-  const canSimulateBudget = permissions.hasAny(
-    'budget.allocateDivisions',
-    'budget.manageAppropriations',
-    'audit.viewAll'
-  )
-  const isAdmin =
-    user?.role === 'systemAdministrator' ||
-    user?.role?.key === 'systemAdministrator' ||
-    user?.Role?.key === 'systemAdministrator'
+  const isAdmin = (user?.role ?? user?.Role?.key) === 'systemAdministrator'
+  const { data, error, loading, allowed, canSimulate, openAssistant, openSandbox, refresh } = useBudgetProAssistant()
+  const handleAskAboutRisk = allowed ? openAssistant : null
 
-  const handleAskAboutRisk = useCallback((promptText) => {
-    advisorRef.current?.ask(promptText)
-  }, [])
-
-  const handleOpenSandbox = useCallback((initialSelection = null) => {
-    setSandboxModal({ open: true, initialSelection })
-  }, [])
-
-  const openRiskTab = useCallback(() => {
-    setDetailTab('risks')
-    detailsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-  }, [])
-
-  useEffect(() => {
-    let cancelled = false
-    insightsApi
-      .fetchDss({ fiscalYear })
-      .then((result) => {
-        if (!cancelled) {
-          setData(result)
-          setError('')
-        }
-      })
-      .catch((issue) => {
-        if (!cancelled) {
-          setError(issue.response?.data?.message || 'Decision support could not be loaded.')
-        }
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [fiscalYear])
-
-  // Hooks stay above the loading return; `data?.departmentFlags` defaults safely.
   const flagTable = useTableControls(data?.departmentFlags, {
     searchKeys: ['code', 'name'],
-    filters: [
-      {
-        key: 'flag',
-        label: 'All flags',
-        options: Object.entries(FLAG_LABELS).map(([value, label]) => ({ value, label })),
-      },
-    ],
+    filters: [{
+      key: 'flag', label: 'All flags',
+      options: Object.entries(FLAG_LABELS).map(([value, label]) => ({ value, label })),
+    }],
     accessors: {
       appropriated: (row) => Number(row.appropriated ?? 0),
       allocated: (row) => Number(row.allocated ?? 0),
@@ -105,219 +99,91 @@ export default function DssDashboard() {
     },
   })
 
-  if (!data || String(data.fiscalYear) !== String(fiscalYear)) {
-    return (
-      <DashboardPage>
-        <PageHeader
-          title="AI Decision Support"
-          subtitle="Loading live municipal priorities and RA 12009 compliance context…"
-          actions={<FiscalYearFilter value={fiscalYear} onChange={setFiscalYear} />}
-        />
-        {error ? (
-          <p role="alert" className="rounded-md border border-danger/30 bg-danger/10 px-4 py-3 text-sm text-danger">
-            {error}
-          </p>
-        ) : (
-          <div className="space-y-4">
-            <div className="h-24 animate-pulse rounded-lg border border-border-muted bg-surface" />
-            <div className="grid gap-5 lg:grid-cols-12">
-              <div className="h-72 animate-pulse rounded-lg border border-border-muted bg-surface lg:col-span-7" />
-              <div className="h-72 animate-pulse rounded-lg border border-border-muted bg-surface lg:col-span-5" />
-            </div>
-          </div>
-        )}
-      </DashboardPage>
-    )
+  const openRiskTab = () => {
+    setDetailTab('risks')
+    detailsRef.current?.focus({ preventScroll: true })
+    detailsRef.current?.scrollIntoView({ block: 'start' })
   }
 
-  const maxItemValue = Math.max(...data.topItems.map((item) => item.value), 1)
-  const riskSummary = data.riskSignals?.summary ?? {}
-  const riskTotal = Number(riskSummary.total ?? 0)
-  const riskHigh = Number(riskSummary.high ?? 0)
-  const riskMedium = Number(riskSummary.medium ?? 0)
-  const daysLeft = data.riskSignals?.daysToYearEnd
-  const fyStatus = data.riskSignals?.fiscalYearStatus
-  const fyPct = data.riskSignals?.fiscalYearProgressPct
-  const svpCeiling = data.riskSignals?.svpCeiling ?? data.lguThresholds?.svpCeiling
-  const fyTitle = String(data.fiscalYear) === 'all' ? 'All fiscal years' : `FY ${data.fiscalYear}`
+  const briefAction = (action) => {
+    if (actionsRef.current) actionsRef.current.open = false
+    if (briefRef.current) briefRef.current.open = true
+    toolbarRef.current?.[action]?.()
+    if (action !== 'print') briefRef.current?.scrollIntoView({ block: 'nearest' })
+  }
+
+  const headline = data?.headline
+  const riskSummary = data?.riskSignals?.summary
+  const findings = rankedFindings(data?.riskSignals)
+  const riskTotal = Number(riskSummary?.total ?? findings.length)
+  const waiting = !data?.riskSignals || (!riskTotal && !headline?.totalAppropriated &&
+    !Object.values(data?.sampleSize ?? {}).some((value) => Number(value) > 0))
+  const daysLeft = data?.riskSignals?.daysToYearEnd
+  const fyStatus = data?.riskSignals?.fiscalYearStatus
+  const fyPct = data?.riskSignals?.fiscalYearProgressPct
+  const maxItemValue = Math.max(...(data?.topItems ?? []).map((item) => item.value), 1)
+
+  const toolbar = (
+    <>
+      <FiscalYearFilter value={fiscalYear} onChange={setFiscalYear} />
+      {canSimulate && <Button size="sm" variant="primary" icon={SlidersHorizontal} onClick={() => openSandbox()}>What-if analysis</Button>}
+      <details className="relative" ref={actionsRef}>
+        <summary aria-label="More actions" className="grid min-h-10 min-w-10 cursor-pointer list-none place-items-center rounded-md border border-border-muted bg-surface text-navy hover:bg-sidebar [&::-webkit-details-marker]:hidden">
+          <MoreHorizontal size={19} aria-hidden />
+        </summary>
+        <div className="absolute right-0 z-20 mt-2 grid w-48 gap-1 rounded-xl border border-border-muted bg-surface p-1.5 shadow-lg">
+          {allowed && <Button variant="ghost" className="justify-start" icon={RefreshCw} onClick={() => { actionsRef.current.open = false; refresh() }}>Refresh data</Button>}
+          {data && <Button variant="ghost" className="justify-start" icon={Copy} onClick={() => briefAction('copy')}>Copy brief</Button>}
+          {data && <Button variant="ghost" className="justify-start" icon={Printer} onClick={() => briefAction('print')}>Print brief</Button>}
+          {canViewMethodology && <Button variant="ghost" className="justify-start" icon={CircleHelp} onClick={() => { actionsRef.current.open = false; setShowMethodology(true) }}>Help &amp; methodology</Button>}
+        </div>
+      </details>
+    </>
+  )
 
   return (
-    <DashboardPage>
-      <PageHeader
-        title="AI Decision Support"
-        subtitle={`${fyTitle} — immediate priority brief, RA 12009 compliance advisor, and live fiscal risk breakdown.`}
-        actions={
-          <div className="flex flex-wrap items-center gap-2">
-            {canSimulateBudget && (
-              <Button
-                size="sm"
-                variant="secondary"
-                icon={SlidersHorizontal}
-                onClick={() => handleOpenSandbox(null)}
-                title="Test centavo-exact intra-appropriation division ceiling shifts (read-only)"
-              >
-                What-If Simulator
-              </Button>
-            )}
-            {canViewMethodology && (
-              <Button
-                size="sm"
-                variant="secondary"
-                icon={HelpCircle}
-                onClick={() => setShowMethodology(true)}
-              >
-                How AI DSS Works
-              </Button>
-            )}
-            <FiscalYearFilter value={fiscalYear} onChange={setFiscalYear} />
-          </div>
-        }
-      />
-
-      {error && (
-        <p role="alert" className="rounded-md border border-danger/30 bg-danger/10 px-4 py-3 text-sm text-danger">
-          {error}
-        </p>
-      )}
-
-      {/* ── 1. Compact 4-Figure Pulse Rail (replaces the old 10-card wall) ───── */}
-      <section
-        aria-label="Key indicators"
-        className="overflow-hidden rounded-lg border border-border-muted bg-border-muted shadow-sm"
-      >
-        <div className="grid grid-cols-2 gap-px lg:grid-cols-4">
-          <button
-            type="button"
-            onClick={openRiskTab}
-            className="flex flex-col bg-surface p-4 text-left transition-colors hover:bg-sidebar/70"
-          >
-            <span className="text-xs font-medium text-text-secondary">Active risks</span>
-            <span
-              className={`tabular-nums mt-1.5 text-xl leading-none font-semibold sm:text-2xl ${
-                riskHigh > 0 ? 'text-danger' : riskTotal > 0 ? 'text-warning' : 'text-success'
-              }`}
-            >
-              {riskTotal === 0 ? 'All clear' : `${riskTotal} flag${riskTotal === 1 ? '' : 's'}`}
-            </span>
-            <span className="mt-2 text-xs text-text-faint">
-              {riskTotal > 0
-                ? `${riskHigh} high · ${riskMedium} medium — inspect below`
-                : 'No compliance or reversion flags'}
-            </span>
-          </button>
-
-          <div className="flex flex-col bg-surface p-4">
-            <span className="text-xs font-medium text-text-secondary">Budget spent</span>
-            <span className="tabular-nums mt-1.5 text-xl leading-none font-semibold text-navy sm:text-2xl">
-              {compactPeso(data.headline.totalGrossExpenses)}
-            </span>
-            <span className="tabular-nums mt-2 text-xs text-text-faint">
-              {(data.headline.utilisationRatio * 100).toFixed(1)}% spent · {(Number(data.headline.obligationRate ?? 0) * 100).toFixed(1)}% obligated of {compactPeso(data.headline.totalAppropriated)}
-            </span>
-          </div>
-
-          <div className="flex flex-col bg-surface p-4">
-            <span className="text-xs font-medium text-text-secondary">Fiscal timeline</span>
-            <span className="tabular-nums mt-1.5 text-xl leading-none font-semibold text-navy sm:text-2xl">
-              {daysLeft === null || daysLeft === undefined
-                ? 'Combined'
-                : fyStatus === 'past'
-                  ? 'Closed'
-                  : `${daysLeft} day${daysLeft === 1 ? '' : 's'} left`}
-            </span>
-            <span className="tabular-nums mt-2 text-xs text-text-faint">
-              {fyStatus === 'active' && fyPct !== null && fyPct !== undefined
-                ? `${fyPct}% of FY ${data.fiscalYear} elapsed`
-                : daysLeft === null || daysLeft === undefined
-                  ? 'Select one fiscal year for Dec 31 checks'
-                  : `FY ${data.fiscalYear} period`}
-            </span>
-          </div>
-
-          <div className="flex flex-col bg-surface p-4">
-            <span className="text-xs font-medium text-text-secondary">Procurement pipeline</span>
-            <span className="tabular-nums mt-1.5 text-xl leading-none font-semibold text-navy sm:text-2xl">
-              {data.headline.activeProcurements} open · {data.headline.awardsIssued} awarded
-            </span>
-            <span className="tabular-nums mt-2 text-xs text-text-faint">
-              {svpCeiling ? `SVP ceiling ${peso(svpCeiling)}` : `${compactPeso(data.headline.totalAllocated)} allocated`}
-            </span>
-          </div>
-        </div>
-      </section>
-
-      {/* ── 2. Primary AI Workspace (Brief + Advisor, immediately above the fold) */}
-      <AiAdvisoryPanel
-        ref={advisorRef}
-        key={`${String(data.fiscalYear)}:${riskTotal}:${data.headline.totalGrossExpenses}`}
-        fiscalYear={data.fiscalYear}
-        headline={data.headline}
-        aiStatus={data.aiStatus}
-        riskSignals={data.riskSignals}
-        reallocationOpportunities={data.reallocationOpportunities ?? []}
-        expenseClassBreakdown={data.expenseClassBreakdown ?? []}
-        yoyComparison={data.yoyComparison ?? null}
-        lguThresholds={data.lguThresholds ?? null}
-        cachedBrief={data.cachedBrief ?? null}
-        isAdmin={isAdmin}
-        onOpenSandbox={canSimulateBudget ? handleOpenSandbox : null}
-      />
+    <DashboardPage className="mx-auto max-w-[96rem]">
+      <PageHeader title="Decision Support" subtitle="Review municipal budget performance, procurement, and compliance findings." actions={toolbar} />
       {showMethodology && <MethodologyModal onClose={() => setShowMethodology(false)} />}
-      {sandboxModal.open && (
-        <WhatIfBudgetSandboxModal
-          divisionPools={data.divisionPools ?? []}
-          initialSelection={sandboxModal.initialSelection}
-          onClose={() => setSandboxModal({ open: false, initialSelection: null })}
-          onAskAdvisor={handleAskAboutRisk}
-        />
-      )}
-
-      {/* ── 3. Progressive Disclosure: Risk Signals & Supporting Analytics ───── */}
-      <section ref={detailsRef} className="space-y-4 pt-2">
-        <div
-          role="tablist"
-          aria-label="Decision support details"
-          className="inline-flex rounded-lg border border-border-muted bg-surface p-1 shadow-sm"
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={detailTab === 'risks'}
-            onClick={() => setDetailTab('risks')}
-            className={`inline-flex items-center gap-2 rounded-md px-3.5 py-2 text-[13px] font-medium transition-colors ${
-              detailTab === 'risks'
-                ? 'bg-accent text-accent-fg shadow-sm'
-                : 'text-text-secondary hover:text-navy'
-            }`}
-          >
-            <ShieldAlert size={14} />
-            <span>Risk Signals</span>
-            <span
-              className={`tabular-nums rounded-full px-1.5 py-0.5 text-[11px] ${
-                detailTab === 'risks' ? 'bg-white/20 text-accent-fg' : 'bg-sidebar text-navy'
-              }`}
-            >
-              {riskTotal}
-            </span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={detailTab === 'analytics'}
-            onClick={() => setDetailTab('analytics')}
-            className={`inline-flex items-center gap-2 rounded-md px-3.5 py-2 text-[13px] font-medium transition-colors ${
-              detailTab === 'analytics'
-                ? 'bg-accent text-accent-fg shadow-sm'
-                : 'text-text-secondary hover:text-navy'
-            }`}
-          >
-            <BarChart3 size={14} />
-            <span>Supporting Data</span>
-          </button>
+      {!data ? loading ? (
+        <div role="status" className="space-y-4">
+          <span className="sr-only">Loading decision support</span>
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4" aria-hidden="true">
+            {[1, 2, 3, 4].map((index) => <div key={index} className="h-28 motion-safe:animate-pulse rounded-xl border border-border-muted bg-surface" />)}
+          </div>
+          <div aria-hidden="true" className="h-52 motion-safe:animate-pulse rounded-2xl border border-border-muted bg-surface" />
         </div>
+      ) : (
+        <div role="alert" className="rounded-xl border border-danger/30 bg-surface p-5">
+          <p className="font-semibold text-navy">Decision support unavailable</p>
+          <p className="mt-1 text-sm text-text-secondary">{error || 'Your role does not have access to decision support data.'}</p>
+          {allowed && <Button className="mt-3" variant="secondary" icon={RefreshCw} onClick={refresh}>Retry</Button>}
+        </div>
+      ) : <>
+      <section aria-label="Municipal summary" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <SummaryCard icon={ShieldAlert} label="Findings" value={waiting ? 'Waiting for data' : riskTotal || 'No active findings'}
+          detail={riskTotal ? `${riskSummary?.high ?? 0} high · ${riskSummary?.medium ?? 0} medium` : waiting ? 'No records to review' : 'Checks completed for this view'}
+          tone={riskSummary?.high ? 'text-danger' : riskTotal ? 'text-warning' : 'text-navy'} />
+        <SummaryCard icon={Wallet} label="Budget spent" value={compactPeso(headline.totalGrossExpenses)}
+          detail={headline.totalAppropriated > 0 ? `${percent(headline.utilisationRatio)} of appropriations` : 'No enacted appropriations'} />
+        <SummaryCard icon={CalendarDays} label="Fiscal timeline"
+          value={fyStatus === 'future' ? 'Upcoming' : fyStatus === 'past' ? 'Closed' : daysLeft == null ? 'Combined' : `${daysLeft} ${daysLeft === 1 ? 'day' : 'days'} left`}
+          detail={fyStatus === 'active' && fyPct != null ? `${fyPct}% of ${fiscalLabel(fiscalYear)} elapsed` : fiscalLabel(fiscalYear)} />
+        <SummaryCard icon={Gavel} label="Procurement" value={`${headline.activeProcurements} open`} detail={`${headline.awardsIssued} awarded`} />
+      </section>
+      <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)]">
+        <PriorityFindings findings={findings} total={riskTotal} waiting={waiting} fiscalYear={fiscalYear} onAsk={handleAskAboutRisk} onViewAll={openRiskTab} />
+        <BudgetChart headline={headline} />
+      </div>
 
+      <section ref={detailsRef} tabIndex={-1} aria-label="Decision support details" className="space-y-4">
+        <div role="group" aria-label="Show detailed information" className="inline-flex gap-1 rounded-lg border border-border-muted bg-surface p-1">
+          {[['risks', 'Risk Signals', ShieldAlert], ['analytics', 'Supporting Data', BarChart3]].map(([id, label, Icon]) => (
+            <Button key={id} size="sm" icon={Icon} variant={detailTab === id ? 'primary' : 'ghost'} aria-pressed={detailTab === id} onClick={() => setDetailTab(id)}>{label}</Button>
+          ))}
+        </div>
         {detailTab === 'risks' ? (
-          <RiskSignalsCard riskSignals={data.riskSignals} onAskAboutRisk={handleAskAboutRisk} />
+          <RiskSignalsCard riskSignals={data.riskSignals} waiting={waiting} fiscalYear={fiscalYear} onAskAboutRisk={handleAskAboutRisk} />
         ) : (
           <div className="space-y-5">
             {data.thin && (
@@ -493,6 +359,17 @@ export default function DssDashboard() {
           </div>
         )}
       </section>
+
+      <details ref={briefRef} className="rounded-xl border border-border-muted bg-surface">
+        <summary className="flex min-h-12 cursor-pointer list-none items-center gap-2 px-4 py-3 text-sm font-semibold text-navy [&::-webkit-details-marker]:hidden">
+          <ClipboardList size={17} className="text-accent" aria-hidden /> Executive brief
+        </summary>
+        <div className="p-3 pt-0 sm:p-4 sm:pt-0">
+          <DssExecutiveBrief key={String(fiscalYear)} {...data} isAdmin={isAdmin} toolbarRef={toolbarRef}
+            onAsk={handleAskAboutRisk} onOpenSandbox={canSimulate ? openSandbox : null} />
+        </div>
+      </details>
+      </>}
     </DashboardPage>
   )
 }

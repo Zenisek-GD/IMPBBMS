@@ -107,7 +107,7 @@ test("reports and pending queues preserve source permissions and sealed procurem
   await t.test("all report sources execute with compatible associations and audit exports need separate permission", async () => {
     const permissions = ["app.view", "bidding.view", "contract.view", "audit.viewAll"];
     const catalog = await call(listReportCatalog, member, permissions);
-    assert.equal(catalog.body.length, 14);
+    assert.equal(catalog.body.length, 16);
     for (const report of catalog.body) {
       const result = await call(getReport, member, permissions, report.key, { pageSize: 1, sort: "date", direction: "asc" });
       assert.equal(result.statusCode, 200, report.key); assert.ok(result.body.rows.length <= 1, report.key);
@@ -115,5 +115,19 @@ test("reports and pending queues preserve source permissions and sealed procurem
     for (const format of ["csv", "print"]) assert.equal((await call(getReport, member, permissions, "audit-trail", { format })).statusCode, 403);
     const audit = await call(getReport, member, [...permissions, "audit.export"], "audit-trail", { format: "csv" });
     assert.equal(audit.statusCode, 200); assert.match(audit.body, /report.exported/);
+  });
+  await t.test("planning working copies retain stage, office scope, and links to the official forms", async () => {
+    const entry = await m.AppEntry.create({ projectTitle: "Published indicative project", implementingUnitId: deptA.id,
+      fiscalYear: 2026, status: "approved", planStage: "indicativeApp", planCycle: "indicative", earlyProcurement: true,
+      description: "Equip the clinic", quantity: 10, unit: "units", abc: 40000, targetStartQuarter: "Q2" });
+    await makePlan("Unpublished clinic plan", deptA, requester, "draft");
+    const app = await call(getReport, supplier, ["app.viewPublished"], "consolidated-app-worksheet", { format: "print", year: 2026, planStage: "Indicative APP" });
+    assert.equal(app.body.total, 1);
+    assert.equal(app.body.rows[0].id, `plan-${entry.id}`);
+    assert.equal(app.body.rows[0].earlyProcurement, "Yes");
+    assert.match(app.body.officialForm, /^https:\/\/www\.gppb\.gov\.ph\//);
+    const ppmp = await call(getReport, requester, ["app.view", "app.create"], "office-ppmp-worksheet", { format: "csv", year: 2026, planStage: "Indicative PPMP" });
+    assert.match(ppmp.body, /Published indicative project.*10 units/);
+    assert.doesNotMatch(ppmp.body, /Restricted engineering|Unpublished clinic plan/);
   });
 });

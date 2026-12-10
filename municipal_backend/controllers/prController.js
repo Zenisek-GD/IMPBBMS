@@ -19,6 +19,7 @@ import { availableFor, nextObligationNo } from "../services/budgetLedger.js";
 import { ProjectAllocation } from "../models/budgetControlModel.js";
 import { projectFinancialPosition } from "../services/projectFinancials.js";
 import { cents, fiscalYearFilter } from "../services/financialCalculations.js";
+import { assertAppropriationCanIncurObligations } from "../services/budgetYearEndWorkflow.js";
 import { nextSequenceNo, withSequenceRetry } from "../services/sequenceNo.js";
 import { suggestProcurementMode } from "../services/procurementThresholds.js";
 import {
@@ -542,6 +543,7 @@ export const transitionPr = async (req, res) => {
       if (classError) throw workflowError(classError, 400);
       fundSource = appropriation.fund;
       if (action === "obligate") {
+        await assertAppropriationCanIncurObligations(appropriation, transaction);
         if (existingObligations.some((row) => row.status === "obligated")) throw workflowError("This requisition already has an active obligation.");
         obligationNumber = await nextObligationNo(appropriation.fiscalYear, transaction);
       }
