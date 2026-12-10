@@ -1,3 +1,4 @@
+import { Op } from "sequelize";
 import { Document, DOCUMENT_METADATA_ATTRIBUTES } from "../models/documentModel.js";
 import { Vendor } from "../models/vendorModel.js";
 import { Contract, Delivery } from "../models/contractModel.js";
@@ -8,10 +9,29 @@ import { EvaluationReturn, EvaluatorDeclaration } from "../models/evaluationWork
 import { Invoice } from "../models/paymentModel.js";
 import { User } from "../models/userModel.js";
 import { BudgetControlRequest } from "../models/budgetControlModel.js";
+import {
+  MarketScoping,
+  MarketScopingEvidence,
+  MarketScopingMethod,
+  MarketScopingReview,
+  MarketScopingSupplier,
+  MARKET_SCOPING_EVIDENCE_CATEGORIES,
+} from "../models/marketScopingModel.js";
 import { checksumOf, safeFilename, validateFileContent } from "../services/documentStore.js";
 import { svpQuotationsDisclosable } from "../services/svpDisclosure.js";
 import { auditFromRequest, AUDIT_ACTIONS, withAuditTransaction } from "../services/auditLog.js";
 import { actorAudit, workflowError } from "../services/workflowSupport.js";
+import { assertDepartmentScope, getAccessibleDepartmentIds } from "../services/requisitionRecords.js";
+import {
+  CENTRAL_EDIT_PERMISSIONS,
+  CENTRAL_VIEW_PERMISSIONS,
+  EDITABLE_STATUSES,
+  EVIDENCE_PRESERVATION_MESSAGE,
+  clampAuditSummary,
+  cleanBoundedText,
+  isEvidenceImmutableForStudy,
+  normalizeEvidenceMetadata,
+} from "../services/marketScopingService.js";
 
 // Design doc Section 12: "File uploads and document access restricted by
 // permission (e.g., vendor documents visible only to authorized reviewers)."
@@ -133,6 +153,27 @@ export const accessFor = async (req, entityRef, entityId, { docType } = {}) => {
       };
     }
 
+    case "marketScoping": {
+      const id = Number(entityId);
+      if (!Number.isSafeInteger(id) || id <= 0) return { read: false, write: false };
+      const study = await MarketScoping.findByPk(id);
+      if (!study) return { read: false, write: false };
+
+      const accessibleIds = await getAccessibleDepartmentIds({ currentUser: req.currentUser, permissions: req.permissions });
+      const sameDepartment = accessibleIds.includes(Number(study.departmentId));
+      const canCentralView = CENTRAL_VIEW_PERMISSIONS.some((perm) => has(perm));
+      const canCentralEdit = CENTRAL_EDIT_PERMISSIONS.some((perm) => has(perm));
+
+      return {
+        read: has("marketScoping.view") && (canCentralView || sameDepartment),
+        write:
+          has("marketScoping.edit") &&
+          Boolean(study.isLatestRevision) &&
+          EDITABLE_STATUSES.has(study.status) &&
+          (canCentralEdit || sameDepartment),
+      };
+    }
+
     default:
       // Unknown attachment points are refused rather than allowed — a new
       // entity type must be added here deliberately.
@@ -167,12 +208,17 @@ export const uploadDocument = async (req, res) => {
   const access = await accessFor(req, entityRef, Number(entityId), { docType });
   if (!access.write) {
     // Section 2.2 requires denied actions to be recorded too.
+    const parsedEntityId = Number(entityId);
+    const safeEntityId =
+      Number.isSafeInteger(parsedEntityId) && parsedEntityId > 0 && parsedEntityId <= 2147483647
+        ? parsedEntityId
+        : null;
     await auditFromRequest(req, {
       actionType: AUDIT_ACTIONS.PERMISSION_DENIED,
-      entityRef,
-      entityId: Number(entityId),
+      entityRef: typeof entityRef === "string" ? entityRef.slice(0, 255) : null,
+      entityId: safeEntityId,
       outcome: "denied",
-      summary: `Refused document upload to ${entityRef}#${entityId}`,
+      summary: clampAuditSummary(`Refused document upload to ${String(entityRef)}#${String(entityId)}`),
     });
     return res.status(403).json({ message: "You may not attach documents to that record." });
   }
@@ -180,11 +226,114 @@ export const uploadDocument = async (req, res) => {
   const filename = safeFilename(req.file.originalname);
   const checksum = checksumOf(req.file.buffer);
 
-  if (["rfq", "twgAssessment", "budgetControlRequest"].includes(entityRef)) {
+  if (["rfq", "twgAssessment", "budgetControlRequest", "marketScoping"].includes(entityRef)) {
     const document = await withAuditTransaction(async (transaction, audit) => {
       if (entityRef === "budgetControlRequest") {
         const request = await BudgetControlRequest.findByPk(entityId, { transaction, lock: transaction.LOCK.UPDATE });
         if (request?.status !== "draft" || request.requesterId !== req.currentUser.id || !req.permissions.has("budget.requestControl")) throw workflowError("Evidence cannot be changed after submission.", 403);
+      } else if (entityRef === "marketScoping") {
+        const studyId = Number(entityId);
+        const study = await MarketScoping.findByPk(studyId, {
+          transaction,
+          lock: transaction.LOCK.UPDATE,
+        });
+        if (!study) throw workflowError("Market scoping study not found.", 404);
+        await assertDepartmentScope(req, study.departmentId, CENTRAL_EDIT_PERMISSIONS, "market scoping studies", { transaction });
+        if (!study.isLatestRevision) {
+          throw workflowError("Historical superseded revisions are read-only.", 409);
+        }
+        if (!EDITABLE_STATUSES.has(study.status) || !req.permissions.has("marketScoping.edit")) {
+          throw workflowError("Market scoping evidence cannot be attached at this stage.", 409);
+        }
+
+        const cleanDocType = cleanBoundedText(docType, "docType", 255);
+        const cleanLabel = cleanBoundedText(label, "label", 255);
+        const defaultCategory = MARKET_SCOPING_EVIDENCE_CATEGORIES.includes(cleanDocType)
+          ? cleanDocType
+          : "other";
+        const rawCategory =
+          typeof req.body?.evidenceCategory === "string"
+            ? req.body.evidenceCategory.trim() || defaultCategory
+            : (req.body?.evidenceCategory ?? defaultCategory);
+        const rawDescription =
+          typeof req.body?.description === "string"
+            ? req.body.description.trim() || cleanLabel
+            : (req.body?.description ?? cleanLabel);
+        const evidenceMeta = normalizeEvidenceMetadata({
+          evidenceCategory: rawCategory,
+          sourceName: req.body?.sourceName,
+          obtainedDate: req.body?.obtainedDate,
+          relatedSupplierId: req.body?.relatedSupplierId,
+          relatedMethodId: req.body?.relatedMethodId,
+          description: rawDescription,
+        });
+
+        if (evidenceMeta.relatedSupplierId) {
+          const supplier = await MarketScopingSupplier.findOne({
+            where: { id: evidenceMeta.relatedSupplierId, marketScopingId: study.id },
+            transaction,
+          });
+          if (!supplier) {
+            throw workflowError("relatedSupplierId does not belong to this market scoping study.", 400);
+          }
+        }
+        if (evidenceMeta.relatedMethodId) {
+          const method = await MarketScopingMethod.findOne({
+            where: { id: evidenceMeta.relatedMethodId, marketScopingId: study.id },
+            transaction,
+          });
+          if (!method) {
+            throw workflowError("relatedMethodId does not belong to this market scoping study.", 400);
+          }
+        }
+
+        // Append-only: never overwrite or destroy prior evidence files.
+        const created = await Document.create(
+          {
+            filename,
+            mimeType: req.file.mimetype,
+            sizeBytes: req.file.size,
+            content: req.file.buffer,
+            checksum,
+            entityRef,
+            entityId: studyId,
+            docType: cleanDocType ?? evidenceMeta.evidenceCategory,
+            label: cleanLabel ?? null,
+            uploadedById: req.currentUser.id,
+            uploadedAt: new Date(),
+          },
+          { transaction }
+        );
+
+        const evidenceLink = await MarketScopingEvidence.create(
+          {
+            marketScopingId: study.id,
+            documentId: created.id,
+            studyVersion: study.version,
+            ...evidenceMeta,
+            preservedOnRevision: false,
+          },
+          { transaction }
+        );
+
+        await audit(
+          actorAudit(req, {
+            actionType: "document.uploaded",
+            entityRef,
+            entityId: studyId,
+            summary: clampAuditSummary(`Market scoping evidence uploaded (${filename}).`),
+            afterState: {
+              documentId: created.id,
+              evidenceId: evidenceLink.id,
+              studyVersion: study.version,
+              filename,
+              checksum,
+              docType: created.docType,
+              evidenceCategory: evidenceLink.evidenceCategory,
+            },
+          })
+        );
+        return created;
       } else await lockTechnicalAttachment(req, entityRef, Number(entityId), transaction, { docType });
       // New evidence is appended, never substituted for an official old file.
       const created = await Document.create({ filename, mimeType: req.file.mimetype, sizeBytes: req.file.size, content: req.file.buffer, checksum, entityRef, entityId: Number(entityId), docType: docType ?? null, label: label ?? null, uploadedById: req.currentUser.id, uploadedAt: new Date() }, { transaction });
@@ -236,9 +385,24 @@ export const listDocuments = async (req, res) => {
     return res.status(403).json({ message: "You may not view documents on that record." });
   }
 
+  let where = { entityRef, entityId: Number(entityId) };
+  if (entityRef === "marketScoping") {
+    const links = await MarketScopingEvidence.findAll({
+      where: { marketScopingId: Number(entityId) },
+      attributes: ["documentId"],
+    });
+    const linkedIds = [...new Set(links.map((l) => Number(l.documentId)).filter((n) => n > 0))];
+    if (linkedIds.length > 0) {
+      where = {
+        entityRef,
+        [Op.or]: [{ entityId: Number(entityId) }, { id: { [Op.in]: linkedIds } }],
+      };
+    }
+  }
+
   // Metadata only — never selects the blob column.
   const documents = await Document.findAll({
-    where: { entityRef, entityId: Number(entityId) },
+    where,
     attributes: DOCUMENT_METADATA_ATTRIBUTES,
     include: [{ model: User, as: "uploadedBy", attributes: ["id", "name"] }],
     order: [["uploadedAt", "DESC"]],
@@ -280,6 +444,63 @@ export const deleteDocument = async (req, res) => {
   });
   if (!document) return res.status(404).json({ message: "Document not found." });
   if (["rfq", "budgetControlRequest"].includes(document.entityRef)) throw workflowError("Official evidence is permanently preserved. Attach an additional supporting record instead of deleting it.");
+
+  if (document.entityRef === "marketScoping") {
+    await withAuditTransaction(async (transaction, audit) => {
+      const study = await MarketScoping.findByPk(document.entityId, {
+        transaction,
+        lock: transaction.LOCK.UPDATE,
+      });
+      if (!study) throw workflowError("Market scoping study not found.", 404);
+      if (!req.permissions.has("marketScoping.edit")) {
+        throw workflowError("You may not remove that document.", 403);
+      }
+      await assertDepartmentScope(req, study.departmentId, CENTRAL_EDIT_PERMISSIONS, "market scoping studies", { transaction });
+      const allLinks = await MarketScopingEvidence.findAll({
+        where: { documentId: document.id },
+        transaction,
+      });
+      const currentLink = allLinks.find((l) => Number(l.marketScopingId) === Number(study.id)) ?? null;
+      const crossRevisionRefCount = allLinks.filter(
+        (l) => Number(l.marketScopingId) !== Number(study.id)
+      ).length;
+      const currentVersionReviewCount = await MarketScopingReview.count({
+        where: { marketScopingId: study.id, studyVersion: study.version },
+        transaction,
+      });
+
+      if (
+        isEvidenceImmutableForStudy(study, currentLink, {
+          currentVersionReviewCount,
+          crossRevisionRefCount,
+        })
+      ) {
+        throw workflowError(EVIDENCE_PRESERVATION_MESSAGE, 409);
+      }
+
+      if (currentLink) {
+        await MarketScopingEvidence.destroy({
+          where: { id: currentLink.id },
+          transaction,
+        });
+      }
+      await document.destroy({ transaction });
+      await audit(
+        actorAudit(req, {
+          actionType: "document.deleted",
+          entityRef: document.entityRef,
+          entityId: document.entityId,
+          summary: clampAuditSummary(`Removed unsubmitted draft evidence ${document.filename}.`),
+          beforeState: {
+            documentId: document.id,
+            evidenceId: currentLink?.id ?? null,
+            checksum: document.checksum,
+          },
+        })
+      );
+    });
+    return res.json({ message: "Draft evidence document removed." });
+  }
 
   const access = await accessFor(req, document.entityRef, document.entityId);
   if (!access.write) {

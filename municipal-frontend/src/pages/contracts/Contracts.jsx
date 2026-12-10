@@ -12,6 +12,7 @@ import PageHeader from '../../components/ui/PageHeader'
 import Card from '../../components/ui/Card'
 import Badge from '../../components/ui/Badge'
 import Button from '../../components/ui/Button'
+import InlineAiCopilot from '../../components/ai/InlineAiCopilot'
 import Modal from '../../components/ui/Modal'
 import Pagination from '../../components/ui/Pagination'
 import TableToolbar from '../../components/ui/TableToolbar'
@@ -610,6 +611,15 @@ export default function Contracts() {
                     </td>
                     <td className="px-4 py-3 whitespace-nowrap">
                       <div className="flex w-max items-center gap-2">
+                        {!isSupplier && (
+                          <InlineAiCopilot
+                            scopeContext="contract"
+                            entityId={contract.id}
+                            entityLabel={contract.contractNo}
+                            buttonLabel="AI Check"
+                            size="table"
+                          />
+                        )}
                         {canDraft && contract.status === 'draft' && <Button size="table" variant="secondary" onClick={() => setEditingDraft(contract)}>Edit draft</Button>}
                         {(canDraft || isSupplier) && ['draft', 'pendingSignatures'].includes(contract.status) && (
                           <Button size="table" variant="secondary" onClick={() => setPostingSecurity(contract)}>Performance security</Button>

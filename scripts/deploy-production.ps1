@@ -1,8 +1,8 @@
 [CmdletBinding()]
 param(
-    [string]$HostAlias = 'procurenance-prod',
+    [string]$HostAlias = $(if ($env:PROCURENANCE_SSH_HOST) { $env:PROCURENANCE_SSH_HOST } else { 'procurenance-prod' }),
     [string]$FallbackServer = 'ubuntu@54.206.52.69',
-    [string]$Identity = 'C:/Users/ASUS/AppData/Local/ProcureNance/ec2-production',
+    [string]$Identity = $env:PROCURENANCE_SSH_KEY,
     [switch]$SkipBuild,
     [switch]$IncludeVideos,
     [string[]]$PostScripts = @()
@@ -15,15 +15,20 @@ $applyScript = Join-Path $PSScriptRoot 'apply-production-release.sh'
 if (-not (Test-Path -LiteralPath $applyScript -PathType Leaf)) {
     throw "Missing remote apply script: $applyScript"
 }
-if (-not (Test-Path -LiteralPath $Identity -PathType Leaf)) {
-    throw "Missing SSH identity key: $Identity"
-}
 
 # Use ~/.ssh/config alias when available; otherwise fall back to explicit host + key.
 $useAlias = $false
 $sshConfig = Join-Path $HOME '.ssh\config'
 if ((Test-Path -LiteralPath $sshConfig) -and (Select-String -Path $sshConfig -Pattern "^\s*Host\s+$([regex]::Escape($HostAlias))\b" -Quiet)) {
     $useAlias = $true
+}
+if (-not $useAlias) {
+    if ([string]::IsNullOrWhiteSpace($Identity)) {
+        throw "No SSH config alias '$HostAlias' found in $sshConfig and no -Identity / PROCURENANCE_SSH_KEY provided."
+    }
+    if (-not (Test-Path -LiteralPath $Identity -PathType Leaf)) {
+        throw "Missing SSH identity key: $Identity"
+    }
 }
 $target = if ($useAlias) { $HostAlias } else { $FallbackServer }
 $sshOpts = @('-o', 'BatchMode=yes', '-o', 'ConnectTimeout=12', '-o', 'StrictHostKeyChecking=yes')

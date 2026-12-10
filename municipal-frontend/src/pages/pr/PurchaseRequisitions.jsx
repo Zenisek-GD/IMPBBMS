@@ -33,6 +33,7 @@ import { prNext } from '../../config/nextSteps'
 import { useServerTable } from '../../components/ui/useServerTable'
 import useDraftRecovery from '../../hooks/useDraftRecovery'
 import YesNoSelect from '../../components/ui/YesNoSelect'
+import InlineAiCopilot from '../../components/ai/InlineAiCopilot'
 
 const peso = (value) =>
   `₱${Number(value || 0).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
@@ -658,12 +659,23 @@ function RequisitionDetail({ pr, onClose }) {
       onClose={onClose}
     >
       <div className="flex flex-col gap-6">
-        <div className="flex flex-wrap items-center gap-2">
-          <Badge tone={PR_STATUS_TONES[pr.status]} dot>
-            {historical ? 'Historical requisition' : PR_STATUS_LABELS[pr.status] ?? pr.status}
-          </Badge>
-          {pr.isEmergency && <Badge tone="danger">Emergency</Badge>}
-          {pr.modeDepartedFromSuggestion && <Badge tone="warning">Departs from threshold</Badge>}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge tone={PR_STATUS_TONES[pr.status]} dot>
+              {historical ? 'Historical requisition' : PR_STATUS_LABELS[pr.status] ?? pr.status}
+            </Badge>
+            {pr.isEmergency && <Badge tone="danger">Emergency</Badge>}
+            {pr.modeDepartedFromSuggestion && <Badge tone="warning">Departs from threshold</Badge>}
+          </div>
+          {!historical && (
+            <InlineAiCopilot
+              scopeContext="pr"
+              entityId={pr.id}
+              entityLabel={pr.prNumber}
+              fiscalYear={pr.fiscalYear ?? 'all'}
+              buttonLabel="AI Splitting & Route Check"
+            />
+          )}
         </div>
 
         {pr.returnRemarks && (

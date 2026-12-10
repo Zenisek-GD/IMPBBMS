@@ -13,6 +13,8 @@ import {
   createAppropriation,
   updateAppropriation,
   getAppropriationBalance,
+  getAppropriationDivisions,
+  updateAppropriationDivisions,
   getAppropriationOptions,
   listObligations,
   reenactPriorYear,
@@ -24,6 +26,7 @@ import {
 } from "../controllers/pendingItemController.js";
 import { requirePermission, requireAnyPermission } from "../middleware/permissionMiddleware.js";
 import { listBudgetControls, createBudgetControl, updateBudgetControl, transitionBudgetControl } from "../controllers/budgetControlController.js";
+import { traceAppropriation } from "../controllers/traceabilityController.js";
 
 const router = express.Router();
 router.get("/budget-controls", requirePermission("budget.view"), listBudgetControls);
@@ -50,6 +53,9 @@ router.post("/payments/:paymentId/release", requirePermission("payment.release")
 router.get("/appropriations", requirePermission("budget.view"), listAppropriations);
 router.get("/appropriations/options", requirePermission("budget.view"), getAppropriationOptions);
 router.get("/appropriations/:id/balance", requirePermission("budget.view"), getAppropriationBalance);
+router.get("/appropriations/:id/traceability", requirePermission("budget.view"), traceAppropriation);
+router.get("/appropriations/:id/divisions", requirePermission("budget.view"), getAppropriationDivisions);
+router.put("/appropriations/:id/divisions", requirePermission("budget.allocateDivisions"), updateAppropriationDivisions);
 router.post("/appropriations", requirePermission("budget.manageAppropriations"), createAppropriation);
 router.patch("/appropriations/:id", requirePermission("budget.manageAppropriations"), updateAppropriation);
 

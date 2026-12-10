@@ -30,7 +30,17 @@ import {
 import { notifyUsers, notifyByPermission, NOTIFICATION_EVENTS } from "../services/notifier.js";
 import { AUDIT_ACTIONS } from "../services/auditLog.js";
 import { parseListParams, pageEnvelope, searchCondition } from "../services/listQuery.js";
-import { PR_CENTRAL_PERMISSIONS, activeDepartment, assertDepartmentScope, hasCentralAccess, recordState } from "../services/requisitionRecords.js";
+import {
+  PR_CENTRAL_PERMISSIONS,
+  activeDepartment,
+  assertDepartmentScope,
+  getAccessibleDepartmentIds,
+  hasCentralAccess,
+  isDepartmentHeadFor,
+  recordState,
+  resolveDepartmentAndParent,
+} from "../services/requisitionRecords.js";
+import { assertUnitCanChargeAppropriation } from "../services/divisionAllocations.js";
 import { procurementAnswer, justificationError, missingOptionalValue, placeholderAnswer, validDateOnly } from "../services/procurementInformation.js";
 import { assertRecoveryNotHeld, recoveryField } from "../services/procurementRecovery.js";
 
@@ -218,7 +228,7 @@ export const getModeSuggestion = async (req, res) => {
 export const getAppBalance = async (req, res) => {
   const appEntry = await AppEntry.findByPk(Number(req.params.appEntryId));
   if (!appEntry) throw workflowError("APP entry not found.", 404);
-  if (!req.permissions.has("audit.viewAll")) assertDepartmentScope(req, appEntry.implementingUnitId, PR_CENTRAL_PERMISSIONS, "requisitions");
+  if (!req.permissions.has("audit.viewAll")) await assertDepartmentScope(req, appEntry.implementingUnitId, PR_CENTRAL_PERMISSIONS, "requisitions");
   const balance = await remainingBalanceFor(Number(req.params.appEntryId), {
     excludePrId: req.query.excludePrId ? Number(req.query.excludePrId) : undefined,
   });
@@ -360,8 +370,19 @@ export const listPrs = async (req, res) => {
     "audit.viewAll",
   ].some((permission) => req.permissions.has(permission));
   if (!canSeeAll) {
-    const departments = await Department.findAll({ where: { headUserId: req.currentUser.id }, attributes: ["id"] });
-    where.departmentId = { [Op.in]: [...new Set([req.currentUser.departmentId, ...departments.map((row) => row.id)].filter(Boolean))] };
+    const baseId = req.currentUser?.departmentId != null ? Number(req.currentUser.departmentId) : null;
+    const expandOwn = req.currentUser?.Role?.key === "headOfOffice" || ["budget.allocateDivisions", "pr.endorse", "marketScoping.complete"].some((p) => req.permissions?.has(p));
+    const whereClause =
+      expandOwn && baseId
+        ? { [Op.or]: [{ headUserId: req.currentUser.id }, { id: baseId }, { parentDepartmentId: baseId }] }
+        : { headUserId: req.currentUser.id };
+    const departments = await Department.findAll({
+      where: whereClause,
+      attributes: ["id"],
+      include: [{ model: Department, as: "divisions", attributes: ["id"], where: { status: "active" }, required: false }],
+    });
+    const visible = new Set([baseId, ...departments.map((r) => r.id), ...departments.flatMap((r) => (r.divisions ?? []).map((d) => d.id))].filter(Boolean));
+    where.departmentId = { [Op.in]: [...visible] };
   }
 
   const paged = ["page", "pageSize", "sort"].some((key) => req.query[key] !== undefined);
@@ -404,7 +425,12 @@ const validateRequisition = async (header, app, items, total, { transaction, exc
   const appropriation = app.appropriationId ? await Appropriation.findByPk(app.appropriationId, { transaction }) : null;
   const classError = expenseClassMismatch(items, appropriation?.expenseClass);
   if (classError) throw workflowError(classError, 400);
-  if (appropriation?.departmentId && Number(appropriation.departmentId) !== Number(app.implementingUnitId)) throw workflowError("The appropriation belongs to another department.", 400);
+  if (appropriation?.departmentId) {
+    const { parentId } = await resolveDepartmentAndParent(app.implementingUnitId, { transaction });
+    if (Number(appropriation.departmentId) !== Number(parentId)) {
+      throw workflowError("The appropriation belongs to another department.", 400);
+    }
+  }
   const balance = await remainingBalanceFor(app.id, { excludePrId, transaction });
   if (Number(total) > balance.remaining) throw workflowError(`The requisition total exceeds the APP entry's remaining balance of ${balance.remaining.toLocaleString()}.`, 409, { balance });
 };
@@ -412,13 +438,13 @@ const validateRequisition = async (header, app, items, total, { transaction, exc
 export const createPr = async (req, res) => {
   const observed = await AppEntry.findByPk(req.body?.appEntryId);
   if (!observed) throw workflowError("A linked approved APP entry is required.", 400);
-  assertDepartmentScope(req, observed.implementingUnitId, PR_CENTRAL_PERMISSIONS, "requisitions");
+  await assertDepartmentScope(req, observed.implementingUnitId, PR_CENTRAL_PERMISSIONS, "requisitions");
   const header = editableHeader(req.body, { creating: true });
   const computed = computeLineItems(req.body.lineItems, await getLguProfile());
   if (computed.error) throw workflowError(computed.error, 400);
   const created = await withSequenceRetry(() => withAuditTransaction(async (transaction, audit) => {
     const app = await lockedApp(observed, transaction);
-    assertDepartmentScope(req, app.implementingUnitId, PR_CENTRAL_PERMISSIONS, "requisitions");
+    await assertDepartmentScope(req, app.implementingUnitId, PR_CENTRAL_PERMISSIONS, "requisitions", { transaction });
     await activeDepartment(app.implementingUnitId, { transaction });
     await validateRequisition(header, app, computed.items, computed.total, { transaction });
     const pr = await PrHeader.create({ ...header, prNumber: await nextPrNumber(transaction), appEntryId: app.id, requesterId: req.currentUser.id,
@@ -445,8 +471,8 @@ export const updatePr = async (req, res) => {
     const pr = await PrHeader.findByPk(observed.id, { transaction, lock: transaction.LOCK.UPDATE });
     if (pr.appEntryId !== observed.appEntryId) throw workflowError("The linked plan changed. Reload the requisition.");
     if (!isEditable(pr.status)) throw workflowError(`This requisition is in "${pr.status}" and can no longer be edited.`);
-    assertDepartmentScope(req, pr.departmentId, PR_CENTRAL_PERMISSIONS, "requisitions");
-    if (app) assertDepartmentScope(req, app.implementingUnitId, PR_CENTRAL_PERMISSIONS, "requisitions");
+    await assertDepartmentScope(req, pr.departmentId, PR_CENTRAL_PERMISSIONS, "requisitions", { transaction });
+    if (app) await assertDepartmentScope(req, app.implementingUnitId, PR_CENTRAL_PERMISSIONS, "requisitions", { transaction });
     pr.lineItems = await PrLineItem.findAll({ where: { prHeaderId: pr.id }, transaction });
     const beforeState = prState(pr), merged = { ...beforeState, ...header };
     await validateRequisition(merged, app, computed?.items ?? pr.lineItems, computed ? computed.total : pr.totalAmount, { transaction, excludePrId: pr.id });
@@ -471,15 +497,15 @@ export const transitionPr = async (req, res) => {
     if (current.appEntryId !== observed.appEntryId) throw workflowError("The linked plan changed. Reload the requisition.");
     current.appEntry = app;
     current.lineItems = await PrLineItem.findAll({ where: { prHeaderId: current.id }, transaction });
-    const department = current.departmentId ? await Department.findByPk(current.departmentId, { transaction }) : null;
     const isDepartmentAction = action === "endorse" || (action === "return" && current.status === "pendingDepartmentHeadEndorsement");
-    const isHead = department?.headUserId === req.currentUser.id;
     const permission = permissionForTransition(action, current.status);
     if (isDepartmentAction) {
-      const scopedPermission = req.permissions.has("pr.endorse") && (Number(current.departmentId) === Number(req.currentUser.departmentId) || hasCentralAccess(req, PR_CENTRAL_PERMISSIONS));
+      const isHead = await isDepartmentHeadFor(req.currentUser, current.departmentId, { transaction });
+      const accessible = await getAccessibleDepartmentIds(req, { transaction });
+      const scopedPermission = req.permissions.has("pr.endorse") && (accessible.includes(Number(current.departmentId)) || hasCentralAccess(req, PR_CENTRAL_PERMISSIONS));
       if (!isHead && !scopedPermission) throw workflowError("Only this department's head or an authorized officer may endorse or return its requisitions.", 403);
     } else if (!permission || !req.permissions.has(permission)) throw workflowError("You do not have permission to perform this action.", 403);
-    if (action === "submit") assertDepartmentScope(req, current.departmentId, PR_CENTRAL_PERMISSIONS, "requisitions");
+    if (action === "submit") await assertDepartmentScope(req, current.departmentId, PR_CENTRAL_PERMISSIONS, "requisitions", { transaction });
     if (["endorse", "certifyCash", "approve", "certify", "obligate", "determineMode"].includes(action) && current.requesterId === req.currentUser.id) throw workflowError("Another authorized officer must review or approve your requisition.", 403);
     const result = evaluateTransition({ action, currentStatus: current.status, remarks });
     if (!result.ok) throw workflowError(result.message);
@@ -497,9 +523,17 @@ export const transitionPr = async (req, res) => {
       const appropriation = await Appropriation.findByPk(app.appropriationId, { transaction });
       if (!appropriation || appropriation.status !== "enacted") throw workflowError("Funds can only be certified or obligated against an enacted appropriation.");
       if (appropriation.fiscalYear !== app.fiscalYear) throw workflowError("The procurement project and its appropriation must have the same fiscal year.");
-      if (appropriation.departmentId && Number(appropriation.departmentId) !== Number(current.departmentId)) throw workflowError("The appropriation is assigned to another department.");
+      const { parentId } = await resolveDepartmentAndParent(current.departmentId, { transaction });
+      if (appropriation.departmentId && Number(appropriation.departmentId) !== Number(parentId)) throw workflowError("The appropriation is assigned to another department.");
       const allocation = await ProjectAllocation.findOne({ where: { appEntryId: app.id }, transaction, lock: transaction.LOCK.UPDATE });
       if (!allocation || allocation.status !== "active" || allocation.appropriationId !== appropriation.id || allocation.fiscalYear !== app.fiscalYear) throw workflowError("Approve an active project allocation from this appropriation before certifying or obligating this requisition.");
+      await assertUnitCanChargeAppropriation({
+        appropriation,
+        unitId: current.departmentId,
+        amount: current.totalAmount,
+        track: "obligation",
+        transaction,
+      });
       const position = await projectFinancialPosition(app.id, { transaction });
       if (cents(current.totalAmount) + Math.max(cents(position.obligated), cents(position.grossExpenses), cents(position.certifiedGross)) > cents(allocation.amount)) throw workflowError("The requisition exceeds the project's approved available allocation. Obtain an authorized allocation adjustment first.", 409, { allocated: Number(allocation.amount), obligated: position.obligated });
       const balance = await availableFor(appropriation.id, { transaction });

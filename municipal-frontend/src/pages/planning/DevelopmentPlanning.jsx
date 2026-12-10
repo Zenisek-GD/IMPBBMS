@@ -12,7 +12,7 @@ import {
   AIP_TRANSITION_FOR_STATUS,
   AIP_RETURN_PERMISSION_FOR_STATUS,
 } from '../../api/planning'
-import { fetchOfficeDirectory } from '../../api/departments'
+import { fetchOfficeDirectory, formatOfficeHierarchyLabel } from '../../api/departments'
 import { usePermissions } from '../../context/usePermissions'
 import DashboardPage from '../../components/ui/DashboardPage'
 import PageHeader from '../../components/ui/PageHeader'
@@ -610,7 +610,7 @@ function AipEntryForm({ program, existing, goals, departments, options, onClose,
             >
               {departments.map((d) => (
                 <option key={d.id} value={d.id}>
-                  {d.name}
+                  {formatOfficeHierarchyLabel(d)}
                 </option>
               ))}
             </OptionalWorkflowInput>

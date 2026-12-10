@@ -283,6 +283,139 @@ from receipt of the Notice to Proceed, on or before {delivery_deadline}.</p>
   },
 
   {
+    key: "market-scoping-form-gppb",
+    name: "Market Scoping Checklist & Analytical Report (GPPB Res. 03-2025)",
+    documentType: "marketScopingForm",
+    description:
+      "Official GPPB Market Scoping Checklist (RA 12009 Sec. 10 & IRR Sec. 10.4, GPPB Res. No. 03-2025) followed by supplementary analytical schedules.",
+    footerHtml: `<div style="width:100%; font-size:7.5pt; color:#555; padding:0 16mm; display:flex; justify-content:space-between">
+  <span>Market Scoping Checklist · {ms_reference_no} ({ms_version}) · {document_no}</span><span>Page <span class="pageNumber"></span> of <span class="totalPages"></span></span>
+</div>`,
+    css: "body { font-family: Arial, Helvetica, sans-serif; font-size: 9.5pt; line-height: 1.38; } h2 { font-size: 13pt; } h3 { font-size: 10.5pt; margin-top: 10pt; margin-bottom: 4pt; text-transform: uppercase; letter-spacing: 0.4px; } table.doc-table th, table.doc-table td { font-size: 8.8pt; padding: 3.5pt 5pt; vertical-align: top; }",
+    margins: { top: "14mm", right: "14mm", bottom: "16mm", left: "14mm" },
+    bodyHtml: `${LETTERHEAD}
+<h2 style="text-align:center; margin:4pt 0 2pt; letter-spacing:0.8px">MARKET SCOPING CHECKLIST</h2>
+<p style="text-align:center; font-size:9pt; color:#333; margin-bottom:10pt">
+  Ref. No.: <strong>{ms_reference_no}</strong> ({ms_version}) &nbsp;|&nbsp; Doc. No.: {document_no} &nbsp;|&nbsp; Status: <strong>{ms_status}</strong> &nbsp;|&nbsp; FY {ms_fiscal_year}
+</p>
+
+<h3>AGENCY INFORMATION</h3>
+<table class="doc-table" style="margin-bottom:8pt">
+  <tr>
+    <td style="width:36%; background:#f2f2f2"><strong>Name of Procuring Entity</strong></td>
+    <td style="width:64%">{lgu_name}</td>
+  </tr>
+  <tr>
+    <td style="background:#f2f2f2"><strong>End-User/Implementing Unit</strong></td>
+    <td>{implementing_office}</td>
+  </tr>
+  <tr>
+    <td style="background:#f2f2f2"><strong>Name &amp; Designation of Representative</strong></td>
+    <td>{ms_representative_name} — {representative_designation}</td>
+  </tr>
+</table>
+
+<h3>PROJECT OVERVIEW</h3>
+<table class="doc-table" style="margin-bottom:8pt">
+  <tr>
+    <td style="width:36%; background:#f2f2f2"><strong>Project Name</strong></td>
+    <td style="width:64%">{project_title}</td>
+  </tr>
+  <tr>
+    <td style="background:#f2f2f2"><strong>Estimated Budget</strong></td>
+    <td><strong>{ms_estimated_budget}</strong> <span style="font-size:8.5pt; color:#444">({ms_estimated_budget_words})</span></td>
+  </tr>
+  <tr>
+    <td style="background:#f2f2f2"><strong>Period of Market Scoping</strong><br><span style="font-size:8pt; font-weight:normal">[From (mm/yyyy) To (mm/yyyy)]</span></td>
+    <td>{ms_scoping_period}</td>
+  </tr>
+  <tr>
+    <td style="background:#f2f2f2"><strong>Expected Date of Delivery (mm/yyyy)</strong></td>
+    <td>{ms_expected_delivery}</td>
+  </tr>
+  <tr>
+    <td style="background:#f2f2f2"><strong>Procurement Category &amp; Linked PPMP/APP</strong></td>
+    <td>{procurement_category} &nbsp;|&nbsp; {ms_linked_ppmp}</td>
+  </tr>
+</table>
+
+<h3>MARKET SCOPING ACTIVITY/IES CONDUCTED (Check all that apply)</h3>
+<p style="text-align:justify; font-size:9pt; margin-bottom:6pt">
+  This confirms that market scoping activities were conducted in accordance with Section 10 of Republic Act No. 12009 and its Implementing Rules and Regulations (IRR), and considered in the Project Procurement Management Plan, consistent with the Principle of Proportionality.
+</p>
+{ms_activities_table}
+<div style="margin-top:6pt; font-size:8.5pt; color:#333">
+  <p style="margin-bottom:2pt"><strong>Notes:</strong></p>
+  <p style="margin-bottom:2pt">The market scoping activities shall be identified and undertaken at the option of the End-User or Implementing Unit based on its needs and objectives.</p>
+  <p style="margin-bottom:6pt">The list of supporting documents in the Documentation column is not exclusive and may include other documents that may be gathered by the End-User or Implementing Unit pertinent to the activity/ies conducted.</p>
+</div>
+
+<h3>MARKET SCOPING RESULTS</h3>
+<p style="text-align:justify; font-size:9pt; margin-bottom:6pt">
+  Indicate recommendations in the column provided based on the results of the market scoping activities undertaken. These recommendations shall be considered in the development of a comprehensive and realistic PPMP, taking into account the parameters outlined under Section 10.4 of the IRR of RA 12009, as may be applicable.
+</p>
+{ms_results_matrix_table}
+
+<p style="margin-top:8pt; font-size:9pt"><strong>Consolidated PPMP Recommendations:</strong> {ms_recommendations}</p>
+
+<table class="doc-table signature-block" style="margin-top:12pt">
+  <tr>
+    <td style="width:50%; padding:8pt; vertical-align:top">
+      <div><strong>Prepared by:</strong></div>
+      <div style="font-size:8.5pt; color:#333">Personnel-in-Charge, End-User or Implementing Unit</div>
+      <div style="margin-top:24pt; font-weight:bold; text-transform:uppercase">{ms_prepared_by_name}</div>
+      <div style="font-size:8.5pt">{ms_prepared_by_position}</div>
+      <div style="font-size:8.5pt">Date: {ms_prepared_date}</div>
+    </td>
+    <td style="width:50%; padding:8pt; vertical-align:top">
+      <div><strong>Approved by:</strong></div>
+      <div style="font-size:8.5pt; color:#333">Head, End-User or Implementing Unit</div>
+      <div style="margin-top:24pt; font-weight:bold; text-transform:uppercase">{approving_officer_name}</div>
+      <div style="font-size:8.5pt">{approving_officer_designation}</div>
+      <div style="font-size:8.5pt">Date: {ms_approved_date}</div>
+    </td>
+  </tr>
+  <tr>
+    <td colspan="2" style="padding:8pt; background:#fafafa">
+      <div><strong>Reviewed / Verified by (BAC Review — RA 12009 Sec. 10 Governance):</strong></div>
+      <div style="margin-top:6pt">
+        <strong>{ms_verified_by_name}</strong> ({ms_verified_by_position}) &nbsp;|&nbsp;
+        Verified Date: {ms_verified_date} &nbsp;|&nbsp; Valid Until: {ms_valid_until}
+      </div>
+      <div style="font-size:8.5pt; margin-top:3pt"><strong>BAC Verification Remarks:</strong> {ms_verification_remarks}</div>
+    </td>
+  </tr>
+</table>
+
+<div style="page-break-before:always"></div>
+<h2 style="text-align:center; margin:0 0 4pt; letter-spacing:0.6px">SUPPLEMENTARY ANALYTICAL SCHEDULES</h2>
+<p style="text-align:center; font-size:8.8pt; color:#444; margin-bottom:10pt">
+  Supporting Market Research Annexes for {ms_reference_no} ({ms_version}) — {project_title}
+</p>
+
+<h3>Annex A. Scoped Line Items</h3>
+{ms_line_items_table}
+
+<h3>Annex B. Preliminary Supplier Availability Funnel &amp; Market Participants</h3>
+{ms_supplier_funnel_table}
+
+<h3>Annex C. Normalized Price Analysis &amp; Comparable Observations</h3>
+{ms_price_analysis_table}
+
+<h3>Annex D. Technical Feasibility Assessment (Observed Facts vs. Officer Conclusions)</h3>
+{ms_technical_feasibility_table}
+
+<h3>Annex E. Market Risk Indicators &amp; Mitigations</h3>
+{ms_risk_indicators_table}
+
+<h3>Annex F. Supporting Evidence Index</h3>
+{ms_evidence_index_table}
+
+<h3>Annex G. BAC Verification &amp; Review History</h3>
+{ms_review_history_table}`,
+  },
+
+  {
     key: "certificate-of-recognition",
     name: "Certificate of Recognition",
     documentType: "certificateOfRecognition",

@@ -47,6 +47,9 @@ export const finaliseProposal = (id, payload) =>
 export const returnProposal = (id, remarks) =>
   apiClient.post(`/budget-preparation/proposals/${id}/return`, { remarks }).then((res) => res.data)
 
+export const fetchProposalLineTraceability = (lineId) =>
+  apiClient.get(`/budget-preparation/proposal-lines/${lineId}/traceability`).then((res) => res.data)
+
 // ── The budget calendar, in order ────────────────────────────────────────────
 // The list is the sequence: each entry names the body that acts, what the act
 // is called, and which permission it needs. The stepper on the page reads it

@@ -4,7 +4,7 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { ArrowLeftRight, Plus, RefreshCw } from 'lucide-react'
 import * as financeApi from '../../api/finance'
 import { fetchDocuments } from '../../api/documents'
-import { fetchOfficeDirectory } from '../../api/departments'
+import { fetchOfficeDirectory, formatOfficeHierarchyLabel } from '../../api/departments'
 import { useAuth } from '../../context/useAuth'
 import { usePermissions } from '../../context/usePermissions'
 import { useActionQueue } from '../../context/useActionQueue'
@@ -129,7 +129,7 @@ function BudgetActionForm({ existing, defaults, data, fiscalYear, onClose, onSav
         <Field label="Fund"><select className={fieldClass} value={form.payload.fund} onChange={event => payload('fund', event.target.value)}>{(options.funds ?? []).map(row => <option key={row.key} value={row.key}>{row.label}</option>)}</select></Field>
         <Field label="Expense class"><select className={fieldClass} value={form.payload.expenseClass} onChange={event => payload('expenseClass', event.target.value)}>{(options.expenseClasses ?? []).map(row => <option key={row.key} value={row.key}>{row.label}</option>)}</select></Field>
         <Field label="Appropriation type"><select className={fieldClass} value={form.payload.type} onChange={event => payload('type', event.target.value)}>{(options.types ?? ['annual', 'supplemental']).filter(type => type !== 'reenacted').map(type => <option key={type} value={type}>{human(type)}</option>)}</select></Field>
-        <Field label="Responsible office"><select className={fieldClass} value={form.payload.departmentId ?? ''} onChange={event => payload('departmentId', event.target.value ? Number(event.target.value) : null)}><option value="">Select an office</option>{departments.map(office => <option key={office.id} value={office.id}>{office.name}</option>)}</select></Field>
+        <Field label="Responsible office"><select className={fieldClass} value={form.payload.departmentId ?? ''} onChange={event => payload('departmentId', event.target.value ? Number(event.target.value) : null)}><option value="">Select an office</option>{departments.filter(office => office.unitType !== 'division').map(office => <option key={office.id} value={office.id}>{formatOfficeHierarchyLabel(office)}</option>)}</select></Field>
       </div>
     </LargeFormPage.Section>}
     {form.kind === 'closeout' && <LargeFormPage.Section title="Final accounts and liabilities" description="An unused balance becomes reusable only after an authorized closeout and a separate approved transfer. Taxes, unpaid obligations and retention remain separately accounted for.">

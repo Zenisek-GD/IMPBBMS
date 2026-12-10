@@ -1,8 +1,8 @@
-import { useEffect, useState, useCallback } from 'react'
+import { Fragment, useEffect, useState, useCallback } from 'react'
 import FiscalYearFilter from '../../components/ui/FiscalYearFilter'
 import { useActionQueue } from '../../context/useActionQueue'
 import { currentFiscalYear } from '../../utils/fiscalYear'
-import { TrendingUp, BellRing, CalendarClock, Landmark } from 'lucide-react'
+import { TrendingUp, BellRing, CalendarClock, Landmark, ChevronDown, ChevronRight, GitBranch } from 'lucide-react'
 import * as financeApi from '../../api/finance'
 import { SEVERITY_TONES } from '../../api/finance'
 import { usePermissions } from '../../context/usePermissions'
@@ -35,7 +35,17 @@ export default function UnexpendedMonitor() {
   const [notice, setNotice] = useState(null)
   const [loadError, setLoadError] = useState('')
   const [view, setView] = useState('offices')
+  const [expandedKeys, setExpandedKeys] = useState(() => new Set())
   const [refreshToken, setRefreshToken] = useState(0)
+
+  const toggleExpand = (key) => {
+    setExpandedKeys((prev) => {
+      const next = new Set(prev)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
+      return next
+    })
+  }
 
   const refresh = useCallback(() => {
     setLoadError('')
@@ -202,20 +212,94 @@ export default function UnexpendedMonitor() {
                     <SortableTh {...table.sortProps('severity')}>Risk</SortableTh>
                   </tr></thead>
                   <tbody>
-                    {table.pageRows.map((row) => (
-                      <tr key={row.id ?? row.departmentId} className="border-t border-border-muted">
-                        <td className="px-4 py-3 text-[13px] text-navy">
-                          {view === 'offices' ? <><span className="font-mono text-xs text-navy">{row.departmentCode}</span><p className="mt-0.5 text-xs text-text-secondary">{row.departmentName}</p></> : <><span className="font-mono text-xs text-navy">{row.papCode ?? row.ordinanceNo}</span><p className="mt-0.5 max-w-xs text-xs text-text-secondary">{row.title}</p><p className="mt-0.5 text-[11px] text-text-faint">{row.departmentCode} - {row.fund === 'generalFund' ? 'General Fund' : row.fund}</p></>}
-                        </td>
-                        <td className="px-4 py-3 text-[13px] font-semibold whitespace-nowrap text-navy">{peso(row.appropriated)}</td>
-                        <td className="px-4 py-3 text-[13px] whitespace-nowrap text-text-secondary">{peso(row.programmed)}</td>
-                        <td className="px-4 py-3 text-[13px] whitespace-nowrap">{peso(row.obligated)}</td>
-                        <td className="px-4 py-3 text-[13px] whitespace-nowrap">{peso(row.grossExpenses)}</td>
-                        <td className="px-4 py-3 text-[13px] font-semibold whitespace-nowrap text-warning">{peso(row.unobligated)}</td>
-                        <td className="w-48 px-4 py-3"><ProgressRow label="" value={percent(row.utilisationRate)} percent={Math.round((row.utilisationRate ?? 0) * 100)} tone={row.utilisationRate > 0.7 ? 'success' : 'navy'} /></td>
-                        <td className="px-4 py-3"><Badge tone={SEVERITY_TONES[row.severity]}>{row.severity}</Badge></td>
-                      </tr>
-                    ))}
+                    {table.pageRows.map((row) => {
+                      const rowKey = `${view}-${row.id ?? row.departmentId}`
+                      const childDivisions = view === 'offices'
+                        ? (row.divisions ?? [])
+                        : (row.divisionAllocations ?? [])
+                      const hasDivisions = childDivisions.length > 0
+                      const isExpanded = expandedKeys.has(rowKey)
+                      return (
+                        <Fragment key={row.id ?? row.departmentId}>
+                          <tr className="border-t border-border-muted">
+                            <td className="px-4 py-3 text-[13px] text-navy">
+                              <div className="flex items-start gap-2">
+                                {hasDivisions ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleExpand(rowKey)}
+                                    aria-expanded={isExpanded}
+                                    aria-label={isExpanded ? 'Collapse divisions' : 'Expand divisions'}
+                                    className="mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded border border-border-muted bg-surface text-navy hover:bg-sidebar"
+                                  >
+                                    {isExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                                  </button>
+                                ) : null}
+                                <div>
+                                  {view === 'offices' ? (
+                                    <>
+                                      <span className="font-mono text-xs text-navy">{row.departmentCode}</span>
+                                      <p className="mt-0.5 text-xs text-text-secondary">{row.departmentName}</p>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <span className="font-mono text-xs text-navy">{row.papCode ?? row.ordinanceNo}</span>
+                                      <p className="mt-0.5 max-w-xs text-xs text-text-secondary">{row.title}</p>
+                                      <p className="mt-0.5 text-[11px] text-text-faint">{row.departmentCode} - {row.fund === 'generalFund' ? 'General Fund' : row.fund}</p>
+                                    </>
+                                  )}
+                                  {Number(row.divisionAllocatedTotal ?? 0) > 0 && (
+                                    <p className="mt-1 text-[11px] text-text-faint">
+                                      Divided: <strong className="text-text-secondary">{peso(row.divisionAllocatedTotal)}</strong>
+                                      {' · '}Parent Pool: <strong className="text-text-secondary">{peso(row.unallocatedParentPool)}</strong>
+                                    </p>
+                                  )}
+                                </div>
+                              </div>
+                            </td>
+                            <td className="px-4 py-3 text-[13px] font-semibold whitespace-nowrap text-navy">{peso(row.appropriated)}</td>
+                            <td className="px-4 py-3 text-[13px] whitespace-nowrap text-text-secondary">{peso(row.programmed)}</td>
+                            <td className="px-4 py-3 text-[13px] whitespace-nowrap">{peso(row.obligated)}</td>
+                            <td className="px-4 py-3 text-[13px] whitespace-nowrap">{peso(row.grossExpenses)}</td>
+                            <td className="px-4 py-3 text-[13px] font-semibold whitespace-nowrap text-warning">{peso(row.unobligated)}</td>
+                            <td className="w-48 px-4 py-3"><ProgressRow label="" value={percent(row.utilisationRate)} percent={Math.round((row.utilisationRate ?? 0) * 100)} tone={row.utilisationRate > 0.7 ? 'success' : 'navy'} /></td>
+                            <td className="px-4 py-3"><Badge tone={SEVERITY_TONES[row.severity]}>{row.severity}</Badge></td>
+                          </tr>
+                          {hasDivisions && isExpanded && childDivisions.map((div) => {
+                            const slice = Number(view === 'offices' ? div.allocatedAmount : div.amount) || 0
+                            const divUtil = slice > 0 ? Math.min(1, Number(div.disbursed ?? 0) / slice) : 0
+                            return (
+                              <tr key={`${rowKey}-div-${div.divisionId}`} className="border-t border-border-muted/60 bg-sidebar/35">
+                                <td className="py-2 pl-10 pr-4 text-xs text-navy">
+                                  <span className="inline-flex items-center gap-1.5 font-mono text-text-secondary">
+                                    <GitBranch size={11} className="text-text-faint" />
+                                    {div.divisionCode ?? `DIV-${div.divisionId}`}
+                                  </span>
+                                  <p className="mt-0.5 text-text-secondary">{div.divisionName}</p>
+                                </td>
+                                <td className="px-4 py-2 text-xs whitespace-nowrap text-text-secondary">
+                                  {peso(slice)} <span className="text-[10px] text-text-faint">(slice)</span>
+                                </td>
+                                <td className="px-4 py-2 text-xs whitespace-nowrap text-text-secondary">{peso(div.programmed)}</td>
+                                <td className="px-4 py-2 text-xs whitespace-nowrap">{peso(div.obligated)}</td>
+                                <td className="px-4 py-2 text-xs whitespace-nowrap">{peso(div.disbursed)}</td>
+                                <td className="px-4 py-2 text-xs whitespace-nowrap text-text-secondary">
+                                  {peso(Math.max(0, slice - Number(div.obligated ?? 0)))}
+                                </td>
+                                <td className="w-48 px-4 py-2">
+                                  <ProgressRow label="" value={percent(divUtil)} percent={Math.round(divUtil * 100)} tone={divUtil > 0.7 ? 'success' : 'navy'} />
+                                </td>
+                                <td className="px-4 py-2">
+                                  <Badge tone={(view === 'offices' ? div.statuses?.includes('active') : div.status === 'active') ? 'info' : 'neutral'}>
+                                    {view === 'offices' ? (div.statuses?.includes('active') ? 'active' : 'closed') : div.status}
+                                  </Badge>
+                                </td>
+                              </tr>
+                            )
+                          })}
+                        </Fragment>
+                      )
+                    })}
                   </tbody>
                 </table>
               </div>

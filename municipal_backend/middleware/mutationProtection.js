@@ -4,7 +4,7 @@ import { attachRecordChangeAudit, withRecordChangeAudit } from "../services/reco
 import { checkWorkflowInformation } from "../services/workflowInformation.js";
 
 const MUTATIONS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
-const BUSINESS_PATH = /^\/api\/(?:planning|budget-preparation|app-entries|purchase-requisitions|bidding|finance|contracts|conferences|announcements|observers|protests|departments|messages|vendors|settings)(?:\/|$)/;
+const BUSINESS_PATH = /^\/api\/(?:planning|budget-preparation|app-entries|market-scoping|purchase-requisitions|bidding|finance|contracts|conferences|announcements|observers|protests|departments|messages|vendors|settings)(?:\/|$)/;
 const hash = value => crypto.createHash("sha256").update(value).digest("hex");
 export const canonicalMutation = value => value === null || typeof value !== "object" ? value
   : Array.isArray(value) ? value.map(canonicalMutation)

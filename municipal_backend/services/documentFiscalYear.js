@@ -6,6 +6,7 @@ import { Contract, Delivery } from '../models/contractModel.js';
 import { Invoice } from '../models/paymentModel.js';
 import { InvestmentProgram } from '../models/investmentProgramModel.js';
 import { ExecutiveBudget } from '../models/budgetPreparationModel.js';
+import { MarketScoping } from '../models/marketScopingModel.js';
 import { fundingIncludes, fundingYearOf } from './fundingYear.js';
 
 const appInclude = [{ model: Appropriation, as: 'appropriation', attributes: ['fiscalYear'] }];
@@ -33,6 +34,7 @@ export const createDocumentFiscalYearResolver = () => {
       }
       if (['aip', 'investmentProgram'].includes(entityRef)) return (await InvestmentProgram.findByPk(entityId))?.fiscalYear ?? null;
       if (['budget', 'executiveBudget'].includes(entityRef)) return (await ExecutiveBudget.findByPk(entityId))?.fiscalYear ?? null;
+      if (entityRef === 'marketScoping') return (await MarketScoping.findByPk(entityId, { attributes: ['fiscalYear'] }))?.fiscalYear ?? null;
       return null;
     })());
     return cache.get(key);

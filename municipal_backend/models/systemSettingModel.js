@@ -52,6 +52,12 @@ export const SETTING_KEYS = {
   // A single JSON blob keyed by role name → array of { href, shortcut } pairs.
   // The frontend merges these on top of the hardcoded defaults.
   NAV_SHORTCUTS: "nav.shortcuts",
+
+  // ── Market Scoping policy (RA 12009 Sec. 10 & IRR Sec. 10.4) ──────────────
+  // Configurable PPMP/APP gate mode (advisory | mandatoryAboveThreshold |
+  // mandatoryCompetitive), ABC variance threshold %, stale-data days, and
+  // lead-time thresholds used by both AppEntry submission and DSS risk engine.
+  MARKET_SCOPING_POLICY: "marketScoping.policy",
 };
 
 export const DEFAULT_CAPITALIZATION_THRESHOLD = 50000;

@@ -33,6 +33,7 @@
     "seed:policy-rag": "node scripts/seedPolicyRag.mjs",
     "benchmark:ai-dss": "node scripts/benchmarkAiDss.mjs",
     "test:ai-dss": "node --test tests/aiDecisionSupport.test.mjs",
+    "test:market-scoping": "node --test tests/marketScopingSchema.test.mjs tests/marketScopingStudyApi.test.mjs tests/marketScopingWorkflow.test.mjs tests/marketScoping.test.mjs tests/marketScoping.integration.test.mjs",
     "test:security:unit": "node --test services/authPolicy.test.mjs services/totp.test.mjs",
     "test:security:integration": "node --test tests/authSecurity.integration.test.mjs",
     "cf:build": "npm run build --prefix ../municipal-frontend",

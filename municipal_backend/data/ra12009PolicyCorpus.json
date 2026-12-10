@@ -45,6 +45,33 @@
     "sourceReference": "RA 12009 IRR Sec. 7.7.5"
   },
   {
+    "chunkKey": "ra12009-sec-10-market-scoping",
+    "law": "RA 12009 IRR",
+    "sectionRef": "RA 12009 Sec. 10 & IRR Sec. 10.1–10.3",
+    "title": "Market Scoping Requirement, Permissible Activities, and Principle of Proportionality",
+    "topicTags": ["market scoping", "sec 10", "rfi", "canvassing", "proportionality", "ppmp", "abc", "quotations", "philgeps", "presyo", "canvass"],
+    "content": "Under Section 10 of RA 12009 and IRR Sections 10.1 to 10.3, end-user or implementing units conduct preliminary market scoping prior to finalizing the PPMP and Approved Budget for the Contract (ABC), consistent with the Principle of Proportionality. Permissible market scoping activities include supplier/industry consultations, participation in summits or fora, review of technical/financial/market reports, review of product brochures or journals, price sourcing through RFI or canvassing, use of PhilGEPS or agency website data, and analogous market research. RA 12009 does NOT impose a rigid universal three-quotation minimum for market scoping; when supplier responses or comparable observations are limited, the end-user unit must transparently document the market limitations and proportionality rationale for BAC review.",
+    "sourceReference": "RA 12009 Sec. 10; IRR Sec. 10.1–10.3; GPPB Res. No. 03-2025"
+  },
+  {
+    "chunkKey": "ra12009-sec-10-4-market-scoping-parameters",
+    "law": "RA 12009 IRR",
+    "sectionRef": "IRR Sec. 10.4 (GPPB Res. No. 03-2025)",
+    "title": "Market Scoping Results Parameters and Official GPPB Checklist",
+    "topicTags": ["sec 10.4", "gppb", "market scoping checklist", "cost estimate", "technical criteria", "delivery lead time", "storage", "warehousing", "market risks"],
+    "content": "Under IRR Sec. 10.4 and GPPB Resolution No. 03-2025 (Official Market Scoping Checklist), the end-user unit evaluates six statutory parameters to inform a comprehensive and realistic PPMP: (1) Project Cost Estimate — whether the proposed ABC aligns with prevailing comparable market prices; (2) Project Design and Specification — whether available suppliers can meet technical and financial requirements; (3) Technical Criteria — whether proposed requirements support competition without undue restriction or brand-locking; (4) Delivery Lead Time — whether delivery schedules are feasible in the market; (5) Storage and Warehousing Requirements — handling, temperature, humidity, and space feasibility; and (6) Identified Risks — supply constraints, limited suppliers, spare parts, or price volatility.",
+    "sourceReference": "RA 12009 IRR Sec. 10.4; GPPB Res. No. 03-2025"
+  },
+  {
+    "chunkKey": "ra12009-sec-10-governance-non-eligibility",
+    "law": "RA 12009 Governance",
+    "sectionRef": "RA 12009 Sec. 10 (Separation of Duties & Preliminary Suppliers)",
+    "title": "Separation Between Preliminary Market Participants and Formal Bidder Eligibility",
+    "topicTags": ["market scoping", "supplier", "eligibility", "separation of duties", "bac verification", "price normalization", "vat", "non-restrictive"],
+    "content": "Suppliers identified, contacted, or canvassed during preliminary market scoping are strictly market research participants and are NOT granted formal procurement eligibility or bidder accreditation under RA 12009. Market price comparisons must normalize comparable observations (accounting for quantity, VAT without double-counting, shipping, and installation), preserve original quoted figures, document reasons for any excluded outliers, and preserve all supporting evidence across revisions. Independent BAC verification (excluding the study creator, conductor, and submitter under separation of duties) verifies market scoping completeness before completion and PPMP/APP reliance.",
+    "sourceReference": "RA 12009 Sec. 10; ProcureNance Market Scoping Governance"
+  },
+  {
     "chunkKey": "ra12009-sec-22-splitting",
     "law": "RA 12009 IRR",
     "sectionRef": "IRR Sec. 22",

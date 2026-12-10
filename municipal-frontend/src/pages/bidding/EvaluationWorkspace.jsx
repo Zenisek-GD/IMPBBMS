@@ -11,6 +11,7 @@ import PageHeader from '../../components/ui/PageHeader'
 import Card from '../../components/ui/Card'
 import Badge from '../../components/ui/Badge'
 import Button from '../../components/ui/Button'
+import InlineAiCopilot from '../../components/ai/InlineAiCopilot'
 import Pagination from '../../components/ui/Pagination'
 import TableToolbar from '../../components/ui/TableToolbar'
 import SortableTh, { Th } from '../../components/ui/SortableTh'
@@ -119,7 +120,23 @@ export default function EvaluationWorkspace() {
         {administration?.declaration?.noConflictDeclared !== false && <div className="mt-3 space-y-2"><p className="text-xs text-text-secondary">If you have a conflict with any participating bidder, record it here. Your participation will be blocked for reassignment.</p><Button variant="secondary" onClick={() => run(() => biddingApi.declareEvaluatorConflict(selected.id, false), 'Conflict recorded; reassignment required.').catch((err) => setActionError(err.response?.data?.message ?? 'Could not record the conflict.'))}>I have a conflict of interest</Button></div>}
       </Card>}
       {canChair && administration?.conflicts?.length > 0 && <Card title="Evaluator reassignment required">{administration.conflicts.map((row) => <p key={row.id} className="text-sm text-danger">{row.user?.name} ({row.role}) reported a conflict on {new Date(row.declaredAt).toLocaleString('en-PH')}. Assign another authorized evaluator; this user is blocked from participation.</p>)}</Card>}
-      <Card title={`${selected.referenceNo} — ${selected.title}`} icon={bidData.blind ? EyeOff : Eye} action={<Badge tone={RFQ_STATUS_TONES[selected.status]}>{RFQ_STATUS_LABELS[selected.status]}</Badge>} bodyClassName="">
+      <Card
+        title={`${selected.referenceNo} — ${selected.title}`}
+        icon={bidData.blind ? EyeOff : Eye}
+        action={
+          <div className="flex flex-wrap items-center gap-2">
+            <InlineAiCopilot
+              scopeContext="rfq"
+              entityId={selected.id}
+              entityLabel={`${selected.referenceNo} — ${selected.title}`}
+              buttonLabel="Compliance Co-Pilot"
+              size="sm"
+            />
+            <Badge tone={RFQ_STATUS_TONES[selected.status]}>{RFQ_STATUS_LABELS[selected.status]}</Badge>
+          </div>
+        }
+        bodyClassName=""
+      >
         <div className="border-b border-border-muted px-4 py-3">
           <NextStep next={rfqNext(selected)} tone={RFQ_STATUS_TONES[selected.status]} />
         </div>

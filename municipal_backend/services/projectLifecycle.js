@@ -12,6 +12,7 @@ import { Invoice, Payment } from "../models/paymentModel.js";
 import { projectFinancialPositions } from "./projectFinancials.js";
 import { FY2025_AWARD_KEYS, historicalSourceValues, isFy2025HistoricalAward } from "./historicalAwards.js";
 import { calculateFinancialPosition, fiscalYearFilter, sumMoney } from "./financialCalculations.js";
+import { expandDepartmentIdsWithChildren } from "./requisitionRecords.js";
 import { ACADEMIC_PROJECT_KEY } from "./academicCase.js";
 
 // ── WHAT A "PROJECT" IS ──────────────────────────────────────────────────────
@@ -437,7 +438,10 @@ export const listPublicProjects = async ({ search, category, fiscalYear = "all",
   if (year !== null) where[Op.and].push({ [Op.or]: [{ "$appropriation.fiscalYear$": year }, { appropriationId: null, fiscalYear: year }] });
 
   const departmentId = Number(department);
-  if (department && Number.isFinite(departmentId)) where.implementingUnitId = departmentId;
+  if (department && Number.isFinite(departmentId)) {
+    const unitIds = await expandDepartmentIdsWithChildren([departmentId]);
+    where.implementingUnitId = unitIds.length > 1 ? { [Op.in]: unitIds } : departmentId;
+  }
 
   if (search?.trim()) {
     const term = `%${search.trim()}%`;

@@ -8,19 +8,22 @@ import { decryptSecret } from '../models/mfaModel.js';
 const { sequelize, User, Role, Permission, SystemSetting, SETTING_KEYS, RecordFingerprint } = models;
 export const V2_RESET_MARKER = 'deployment.v2.reset';
 const retained = new Set(['Department', 'Role', 'Permission', 'RolePermission', 'ProcurementMode',
-  'ProcurementLimit', 'DocumentTemplate', 'DocumentTemplateVersion']);
+  'ProcurementLimit', 'DocumentTemplate', 'DocumentTemplateVersion', 'PolicyKnowledgeChunk']);
 const selected = new Set(['User', 'MfaEnrollment', 'MfaRecoveryCode', 'SystemSetting']);
 // Explicit coverage: adding a model requires deciding its retention policy.
 const cleared = new Set(`TrustedDevice LoginSession RateLimitBucket Appropriation Obligation DevelopmentPlan
-  DevelopmentGoal InvestmentProgram AipEntry AppEntry Announcement Vendor VendorDocument PrHeader
+  DevelopmentGoal InvestmentProgram AipEntry AppEntry AppEvidenceWorksheet Announcement Vendor VendorDocument PrHeader
   PrLineItem Rfq Bid BidOpeningRecord Evaluation PostQualification Award TwgDeclaration TwgAssessment
   BacResolution ProcurementAttempt NegotiatedReview FailureRecord BacDecisionVote EvaluationPlan
   EvaluatorDeclaration EvaluationReturn EvaluationCriteriaAmendment Document ScheduleAmendment
   ActivationToken OtpChallenge ExecutiveBudget BudgetProposal BudgetProposalLine BudgetProceeding
   Security Notification PublicMessage Contract Delivery Invoice Payment MutationReceipt ProjectAllocation
   BudgetControlRequest PendingItem AuditLog RecordFingerprint SecurityAlert GeneratedDocument
-  LiveConferenceSession ConferenceAttendance ObserverOrganization ObserverInvitation ObservationReport Protest`.split(/\s+/));
-const retainedSettingKeys = [...Object.values(SETTING_KEYS), 'migration.budgetControls.v1'];
+  LiveConferenceSession ConferenceAttendance ObserverOrganization ObserverInvitation ObservationReport Protest
+  DivisionAllocation MarketScoping MarketScopingItem MarketScopingMethod MarketScopingSupplier
+  MarketScopingObservation MarketScopingAssessment MarketScopingRisk MarketScopingReview MarketScopingEvidence
+  AiAdvisoryLog AiAdvisoryThread AiAdvisoryMessage`.split(/\s+/));
+const retainedSettingKeys = [...Object.values(SETTING_KEYS), 'migration.budgetControls.v1', 'migration.departmentHierarchy.v1', 'migration.aiDssAdvanced.v1', 'migration.proposalsToProcurement.v1'];
 const quote = name => sequelize.getQueryInterface().queryGenerator.quoteIdentifier(name);
 const tableOf = model => String(model.getTableName());
 const select = (sql, replacements = {}, transaction) => sequelize.query(sql, { replacements, transaction, type: QueryTypes.SELECT });

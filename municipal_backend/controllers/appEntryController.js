@@ -1,13 +1,14 @@
-import { fiscalYearFilter } from "../services/financialCalculations.js";
+import { cents, difference, fiscalYearFilter, money } from "../services/financialCalculations.js";
 import { Op } from "sequelize";
 import { outsideAcademicCase } from "../services/academicCase.js";
-import { AppEntry, AppEvidenceWorksheet, QUARTERS, PLAN_STAGE_LABELS, PLAN_CYCLE_LABELS } from "../models/appEntryModel.js";
+import { AppEntry, AppEvidenceWorksheet, QUARTERS, PLAN_STAGE_LABELS, PLAN_CYCLE_LABELS, PLAN_STAGES } from "../models/appEntryModel.js";
 import { Department } from "../models/departmentModel.js";
 import { User } from "../models/userModel.js";
 import { getLguProfile } from "../models/systemSettingModel.js";
 import { suggestProcurementMode } from "../services/procurementThresholds.js";
 import { Appropriation } from "../models/appropriationModel.js";
 import { AipEntry, InvestmentProgram } from "../models/investmentProgramModel.js";
+import { BudgetProposalLine, BudgetProposal, ExecutiveBudget } from "../models/budgetPreparationModel.js";
 import { PrHeader } from "../models/prModel.js";
 import { LIVE_PR_STATUSES } from "../services/prWorkflow.js";
 import { programmedFor } from "../services/budgetLedger.js";
@@ -22,18 +23,80 @@ import { AUDIT_ACTIONS, withAuditTransaction } from "../services/auditLog.js";
 import { assertBacAction, committeeSnapshot } from "../services/procurementGovernance.js";
 import { actorAudit, workflowError } from "../services/workflowSupport.js";
 import { parseListParams, pageEnvelope, searchCondition } from "../services/listQuery.js";
-import { APP_CENTRAL_PERMISSIONS, activeDepartment, assertDepartmentScope, recordState } from "../services/requisitionRecords.js";
+import {
+  APP_CENTRAL_PERMISSIONS,
+  activeDepartment,
+  assertDepartmentScope,
+  getAccessibleDepartmentIds,
+  intersectDepartmentFilter,
+  recordState,
+  resolveDepartmentAndParent,
+} from "../services/requisitionRecords.js";
+import { assertUnitCanChargeAppropriation } from "../services/divisionAllocations.js";
 import { justificationError, missingOptionalValue, placeholderAnswer } from "../services/procurementInformation.js";
 import { evidenceUpdate, procurementEvidence } from "../services/procurementEvidence.js";
 import { isFy2025HistoricalAward } from "../services/historicalAwards.js";
 import { assertRecoveryNotHeld, recoveryField } from "../services/procurementRecovery.js";
+import { MarketScoping } from "../models/marketScopingModel.js";
+import {
+  loadMarketScopingPolicy,
+  summarizeMarketScopingForAppEntry,
+  evaluateAppMarketScopingGate,
+} from "../services/marketScopingPolicy.js";
 
 // IRR Sec. 7.7 — the lump sum for foreseeable emergencies "shall not be more
 // than four percent (4%) of the Procuring Entity's total appropriations for
 // MOOE".
 const CONTINGENCY_RATE = 0.04;
 
-const serialize = (entry) => ({
+const MARKET_SCOPING_SUMMARY_ATTRS = [
+  "id",
+  "referenceNo",
+  "version",
+  "title",
+  "status",
+  "appEntryId",
+  "isLatestRevision",
+  "validUntil",
+  "comparableObservationCount",
+  "minTotalPrice",
+  "medianTotalPrice",
+  "maxTotalPrice",
+  "averageTotalPrice",
+  "abcMedianDiff",
+  "abcMedianDiffPct",
+  "suppliersIdentifiedCount",
+  "suppliersCapableCount",
+  "verifiedAt",
+  "completedAt",
+];
+
+const loadLinkedStudiesMap = async (entries, { transaction } = {}) => {
+  const ids = [...new Set((entries ?? []).map((e) => Number(e?.id)).filter((id) => Number.isInteger(id) && id > 0))];
+  const map = new Map();
+  if (!ids.length) return map;
+  try {
+    const studies = await MarketScoping.findAll({
+      where: { appEntryId: { [Op.in]: ids }, isLatestRevision: true },
+      attributes: MARKET_SCOPING_SUMMARY_ATTRS,
+      order: [["version", "DESC"], ["id", "DESC"]],
+      transaction,
+    });
+    for (const study of studies ?? []) {
+      const key = Number(study.appEntryId);
+      if (!map.has(key)) map.set(key, []);
+      map.get(key).push(study);
+    }
+  } catch (err) {
+    // Allow pre-migration databases without MarketScopings table to keep reading APP entries
+    if (err?.parent?.code !== "ER_NO_SUCH_TABLE" && err?.original?.code !== "ER_NO_SUCH_TABLE") {
+      throw err;
+    }
+  }
+  return map;
+};
+
+const serialize = (entry, { marketScopingStudies = null, marketScopingPolicy = null } = {}) => ({
   id: entry.id,
   projectTitle: entry.projectTitle,
   description: entry.description,
@@ -68,11 +131,57 @@ const serialize = (entry) => ({
   postedAt: entry.postedAt,
   gppbSubmittedAt: entry.gppbSubmittedAt,
   indicativeOriginId: entry.indicativeOriginId ?? null,
+  indicativeOrigin: entry.indicativeOrigin
+    ? {
+        id: entry.indicativeOrigin.id,
+        projectTitle: entry.indicativeOrigin.projectTitle,
+        abc: entry.indicativeOrigin.abc == null ? null : Number(entry.indicativeOrigin.abc),
+        status: entry.indicativeOrigin.status,
+        planCycle: entry.indicativeOrigin.planCycle,
+        planStage: entry.indicativeOrigin.planStage,
+        abcVariance:
+          entry.indicativeOrigin.abc != null && entry.abc != null
+            ? difference(entry.abc, entry.indicativeOrigin.abc)
+            : null,
+      }
+    : null,
+  budgetProposalLineId: entry.budgetProposalLineId ?? null,
+  budgetProposalLine: entry.budgetProposalLine
+    ? {
+        id: entry.budgetProposalLine.id,
+        title: entry.budgetProposalLine.title,
+        expenseClass: entry.budgetProposalLine.expenseClass,
+        fund: entry.budgetProposalLine.fund,
+        papCode: entry.budgetProposalLine.papCode ?? null,
+        uacsCode: entry.budgetProposalLine.uacsCode ?? null,
+        proposedAmount: Number(entry.budgetProposalLine.proposedAmount ?? 0),
+        recommendedAmount:
+          entry.budgetProposalLine.recommendedAmount == null
+            ? null
+            : Number(entry.budgetProposalLine.recommendedAmount),
+        finalAmount:
+          entry.budgetProposalLine.finalAmount == null
+            ? null
+            : Number(entry.budgetProposalLine.finalAmount),
+        proposalId: entry.budgetProposalLine.budgetProposalId,
+        proposalStatus: entry.budgetProposalLine.proposal?.status ?? null,
+        fiscalYear: entry.budgetProposalLine.proposal?.budget?.fiscalYear ?? null,
+        ordinanceNo: entry.budgetProposalLine.proposal?.budget?.ordinanceNo ?? null,
+        departmentId: entry.budgetProposalLine.proposal?.departmentId ?? null,
+        departmentName: entry.budgetProposalLine.proposal?.office?.name ?? null,
+        divisionId: entry.budgetProposalLine.divisionId ?? null,
+        divisionName: entry.budgetProposalLine.division?.name ?? null,
+        aipEntryId: entry.budgetProposalLine.aipEntryId ?? null,
+      }
+    : null,
+  isPpmpStage: entry.planStage === "ppmp",
+  isConsolidatedAppStage: ["indicativeApp", "updatedIndicativeApp", "finalApp"].includes(entry.planStage),
   returnRemarks: entry.returnRemarks,
   lockedAt: entry.lockedAt,
   implementingUnitId: entry.implementingUnitId,
   implementingUnitName: entry.implementingUnit?.name ?? null,
   implementingUnitCode: entry.implementingUnit?.code ?? null,
+  createdById: entry.createdById ?? null,
   createdByName: entry.createdBy?.name ?? null,
   recoveryImport: entry.recoveryImport ?? null,
   editable: isEditable(entry.status) && !entry.recoveryImport?.hold,
@@ -90,6 +199,9 @@ const serialize = (entry) => ({
   revisionRemarks: entry.revisionRemarks,
   revisedAt: entry.revisedAt,
   cancelledAt: entry.cancelledAt,
+  marketScoping: marketScopingStudies
+    ? summarizeMarketScopingForAppEntry(entry, marketScopingStudies, marketScopingPolicy)
+    : null,
 });
 
 const withIncludes = {
@@ -98,6 +210,26 @@ const withIncludes = {
     { model: User, as: "createdBy", attributes: ["id", "name"] },
     { model: Appropriation, as: "appropriation" },
     { model: AipEntry, as: "aipEntry" },
+    {
+      model: AppEntry,
+      as: "indicativeOrigin",
+      attributes: ["id", "projectTitle", "abc", "status", "planCycle", "planStage", "budgetProposalLineId"],
+    },
+    {
+      model: BudgetProposalLine,
+      as: "budgetProposalLine",
+      include: [
+        {
+          model: BudgetProposal,
+          as: "proposal",
+          include: [
+            { model: ExecutiveBudget, as: "budget", attributes: ["id", "fiscalYear", "status", "ordinanceNo"] },
+            { model: Department, as: "office", attributes: ["id", "code", "name"] },
+          ],
+        },
+        { model: Department, as: "division", attributes: ["id", "code", "name"] },
+      ],
+    },
   ],
 };
 
@@ -136,6 +268,7 @@ const EDITABLE_APP_FIELDS = [
   "bidEvaluationCriteria",
   "procurementStrategy",
   "indicativeOriginId",
+  "budgetProposalLineId",
 ];
 
 const pickEditable = (body, allowed) =>
@@ -310,16 +443,85 @@ const validateModeAgainstCeilings = async (entry) => {
   return null;
 };
 
-export const listAppEntries = async (req, res) => {
-  const { fiscalYear, status, department, search } = req.query;
+const effectiveProposalCeiling = (line) => {
+  if (!line) return 0;
+  if (line.finalAmount != null) return Number(line.finalAmount);
+  if (line.recommendedAmount != null) return Number(line.recommendedAmount);
+  return Number(line.proposedAmount ?? 0);
+};
+
+const proposalLineBalanceFor = async (lineId, { excludeAppEntryId, transaction } = {}) => {
+  const line = await BudgetProposalLine.findByPk(Number(lineId), {
+    include: [
+      {
+        model: BudgetProposal,
+        as: "proposal",
+        include: [
+          { model: ExecutiveBudget, as: "budget" },
+          { model: Department, as: "office" },
+        ],
+      },
+      { model: Department, as: "division" },
+      { model: AipEntry, as: "aipEntry" },
+    ],
+    transaction,
+  });
+  if (!line) return null;
+
+  const where = {
+    budgetProposalLineId: line.id,
+    planCycle: "indicative",
+    status: { [Op.notIn]: RELEASED_APP_STATUSES },
+  };
+  if (excludeAppEntryId) where.id = { [Op.ne]: Number(excludeAppEntryId) };
+
+  const activeRows = await AppEntry.findAll({
+    where,
+    attributes: ["id", "abc"],
+    transaction,
+  });
+  const ceilingPesos = effectiveProposalCeiling(line);
+  const ceilingCents = cents(ceilingPesos);
+  const committedCents = activeRows.reduce((sum, row) => sum + cents(row.abc ?? 0), 0);
+  const remainingCents = ceilingCents - committedCents;
+
+  return {
+    line,
+    ceiling: ceilingPesos,
+    ceilingCents,
+    committed: committedCents / 100,
+    committedCents,
+    remaining: remainingCents / 100,
+    remainingCents,
+  };
+};
+
+const listBaseScopeWhere = async (req, query = {}) => {
+  const { fiscalYear, status, department, search, planCycle, planStage, view, budgetProposalLineId } = query;
   const where = {};
 
   const year = fiscalYearFilter(fiscalYear);
   if (year !== null) where.fiscalYear = year;
   if (status) where.status = status;
   if (department) where.implementingUnitId = Number(department);
-  if (req.query.procurementMode) where.procurementMode = req.query.procurementMode;
-  if (req.query.targetStartQuarter) where.targetStartQuarter = req.query.targetStartQuarter;
+  if (query.procurementMode) where.procurementMode = query.procurementMode;
+  if (query.targetStartQuarter) where.targetStartQuarter = query.targetStartQuarter;
+  if (planCycle && ["indicative", "final"].includes(planCycle)) where.planCycle = planCycle;
+  if (budgetProposalLineId && Number.isInteger(Number(budgetProposalLineId))) {
+    where.budgetProposalLineId = Number(budgetProposalLineId);
+  }
+  if (view === "ppmp") {
+    where.planStage = "ppmp";
+  } else if (view === "consolidatedApp") {
+    if (planStage && ["indicativeApp", "updatedIndicativeApp", "finalApp"].includes(planStage)) {
+      where.planStage = planStage;
+    } else {
+      where.planStage = { [Op.in]: ["indicativeApp", "updatedIndicativeApp", "finalApp"] };
+    }
+  } else if (planStage && PLAN_STAGES.includes(planStage)) {
+    where.planStage = planStage;
+  }
+
   const searched = searchCondition(search, ["projectTitle", "description", "fundSource", "accountCode"]);
   if (searched) Object.assign(where, searched);
 
@@ -329,25 +531,257 @@ export const listAppEntries = async (req, res) => {
     where[Op.and] = [outsideAcademicCase];
   }
 
-  // A requester without a wider view sees only their own department's entries.
+  // A requester without a wider view sees only their own department's entries
+  // (or parent head's central + child divisions).
   const canSeeAll = ["app.consolidate", "app.certify", "app.approve", "audit.viewAll"].some((permission) =>
     req.permissions.has(permission)
   );
   if (!canSeeAll && req.permissions.has("app.create")) {
-    where.implementingUnitId = req.currentUser.departmentId ?? -1;
+    const accessibleIds = await getAccessibleDepartmentIds(req);
+    where.implementingUnitId = intersectDepartmentFilter(department, accessibleIds);
   }
 
+  return where;
+};
+
+export const listAppEntries = async (req, res) => {
+  const where = await listBaseScopeWhere(req, req.query);
+
   const paged = ["page", "pageSize", "sort"].some((key) => req.query[key] !== undefined);
+  const marketScopingPolicy = await loadMarketScopingPolicy();
   if (!paged) {
     const entries = await AppEntry.findAll({ where, ...withIncludes, order: [["createdAt", "DESC"]] });
-    return res.json(entries.map(serialize));
+    const msMap = await loadLinkedStudiesMap(entries);
+    return res.json(
+      entries.map((entry) =>
+        serialize(entry, {
+          marketScopingStudies: msMap.get(Number(entry.id)) ?? [],
+          marketScopingPolicy,
+        })
+      )
+    );
   }
   const page = parseListParams(req.query, {
     sorts: { projectTitle: "projectTitle", abc: "abc", targetStartQuarter: "targetStartQuarter", status: "status", createdAt: "createdAt" },
     defaultSort: { field: "createdAt", direction: "desc" },
   });
   const { count, rows } = await AppEntry.findAndCountAll({ where, ...withIncludes, ...page, distinct: true });
-  res.json(pageEnvelope({ rows: rows.map(serialize), total: count, page: page.page, pageSize: page.pageSize }));
+  const msMap = await loadLinkedStudiesMap(rows);
+  res.json(
+    pageEnvelope({
+      rows: rows.map((entry) =>
+        serialize(entry, {
+          marketScopingStudies: msMap.get(Number(entry.id)) ?? [],
+          marketScopingPolicy,
+        })
+      ),
+      total: count,
+      page: page.page,
+      pageSize: page.pageSize,
+    })
+  );
+};
+
+export const getAppSummary = async (req, res) => {
+  const where = await listBaseScopeWhere(req, {
+    fiscalYear: req.query.fiscalYear,
+    department: req.query.department,
+  });
+  const entries = await AppEntry.findAll({
+    where,
+    attributes: ["id", "abc", "status", "planStage", "planCycle", "gppbSubmittedAt", "indicativeOriginId"],
+  });
+
+  const carriedIndicativeIds = new Set(
+    entries
+      .filter((e) => e.planCycle === "final" && e.indicativeOriginId && !RELEASED_APP_STATUSES.includes(e.status))
+      .map((e) => Number(e.indicativeOriginId))
+  );
+
+  let ppmpCount = 0;
+  let ppmpDraftCount = 0;
+  let ppmpAbcCents = 0;
+  let consolidatedAppCount = 0;
+  let indicativeAppCount = 0;
+  let updatedIndicativeAppCount = 0;
+  let finalAppCount = 0;
+  let consolidatedAbcCents = 0;
+  let readyForCarryForwardCount = 0;
+  let gppbSubmittedCount = 0;
+
+  for (const row of entries) {
+    const active = !RELEASED_APP_STATUSES.includes(row.status);
+    const abcCents = active && row.abc != null ? cents(row.abc) : 0;
+
+    if (row.planStage === "ppmp") {
+      ppmpCount += 1;
+      if (["draft", "returned"].includes(row.status)) ppmpDraftCount += 1;
+      ppmpAbcCents += abcCents;
+    } else {
+      consolidatedAppCount += 1;
+      if (row.planStage === "indicativeApp") indicativeAppCount += 1;
+      if (row.planStage === "updatedIndicativeApp") updatedIndicativeAppCount += 1;
+      if (row.planStage === "finalApp") finalAppCount += 1;
+      consolidatedAbcCents += abcCents;
+      if (row.gppbSubmittedAt) gppbSubmittedCount += 1;
+    }
+
+    if (
+      row.planCycle === "indicative" &&
+      ["pendingConsolidation", "pendingBudgetCertification", "pendingHopeApproval", "approved", "locked"].includes(row.status) &&
+      !carriedIndicativeIds.has(Number(row.id))
+    ) {
+      readyForCarryForwardCount += 1;
+    }
+  }
+
+  res.json({
+    ppmpCount,
+    ppmpDraftCount,
+    ppmpTotalAbc: ppmpAbcCents / 100,
+    consolidatedAppCount,
+    indicativeAppCount,
+    updatedIndicativeAppCount,
+    finalAppCount,
+    consolidatedTotalAbc: consolidatedAbcCents / 100,
+    readyForCarryForwardCount,
+    gppbSubmittedCount,
+  });
+};
+
+export const getProposalLineOptions = async (req, res) => {
+  const year = fiscalYearFilter(req.query.fiscalYear);
+  const canSeeAll = APP_CENTRAL_PERMISSIONS.some((permission) => req.permissions.has(permission));
+  const accessibleIds = canSeeAll ? null : await getAccessibleDepartmentIds(req);
+
+  const unitId = req.query.implementingUnitId ? Number(req.query.implementingUnitId) : null;
+  let targetParentId = null;
+  if (unitId) {
+    if (!canSeeAll && accessibleIds && !accessibleIds.includes(unitId)) {
+      throw workflowError("You may only inspect budget proposal lines for your authorized department.", 403);
+    }
+    const { parentId } = await resolveDepartmentAndParent(unitId);
+    targetParentId = parentId;
+  }
+
+  const budgetWhere = {};
+  if (year !== null) budgetWhere.fiscalYear = year;
+
+  const proposalWhere = {};
+  if (unitId) {
+    const allowedDepts = targetParentId ? [unitId, targetParentId] : [unitId];
+    proposalWhere.departmentId = { [Op.in]: allowedDepts };
+  } else if (accessibleIds) {
+    const parents = await Department.findAll({
+      where: { id: { [Op.in]: accessibleIds } },
+      attributes: ["id", "parentDepartmentId"],
+    });
+    const combinedIds = [
+      ...new Set([
+        ...accessibleIds,
+        ...parents.map((d) => Number(d.parentDepartmentId)).filter(Boolean),
+      ]),
+    ];
+    proposalWhere.departmentId = { [Op.in]: combinedIds };
+  }
+
+  const lines = await BudgetProposalLine.findAll({
+    include: [
+      {
+        model: BudgetProposal,
+        as: "proposal",
+        where: proposalWhere,
+        required: true,
+        include: [
+          { model: ExecutiveBudget, as: "budget", where: budgetWhere, required: true },
+          { model: Department, as: "office", attributes: ["id", "code", "name"] },
+        ],
+      },
+      { model: Department, as: "division", attributes: ["id", "code", "name"] },
+      { model: AipEntry, as: "aipEntry", attributes: ["id", "reference", "title", "estimatedCost"] },
+    ],
+    order: [["id", "ASC"]],
+  });
+
+  const filteredLines = unitId
+    ? lines.filter(
+        (line) =>
+          !line.divisionId ||
+          Number(line.divisionId) === unitId ||
+          Number(line.proposal?.departmentId) === unitId
+      )
+    : lines;
+
+  const lineIds = filteredLines.map((line) => line.id);
+  const committedByLine = new Map();
+  const enactedAppByLine = new Map();
+
+  if (lineIds.length) {
+    const [indicativeRows, appropriations] = await Promise.all([
+      AppEntry.findAll({
+        where: {
+          budgetProposalLineId: { [Op.in]: lineIds },
+          planCycle: "indicative",
+          status: { [Op.notIn]: RELEASED_APP_STATUSES },
+        },
+        attributes: ["budgetProposalLineId", "abc"],
+      }),
+      Appropriation.findAll({
+        where: {
+          budgetProposalLineId: { [Op.in]: lineIds },
+          status: "enacted",
+        },
+        attributes: ["id", "ordinanceNo", "fiscalYear", "amount", "budgetProposalLineId", "departmentId"],
+      }),
+    ]);
+
+    for (const row of indicativeRows) {
+      const k = Number(row.budgetProposalLineId);
+      committedByLine.set(k, (committedByLine.get(k) ?? 0) + cents(row.abc ?? 0));
+    }
+    for (const approp of appropriations) {
+      const k = Number(approp.budgetProposalLineId);
+      if (!enactedAppByLine.has(k)) enactedAppByLine.set(k, approp);
+    }
+  }
+
+  res.json(
+    filteredLines.map((line) => {
+      const activeCeiling = effectiveProposalCeiling(line);
+      const ceilingCents = cents(activeCeiling);
+      const committedCents = committedByLine.get(Number(line.id)) ?? 0;
+      const approp = enactedAppByLine.get(Number(line.id)) ?? null;
+      return {
+        id: line.id,
+        title: line.title,
+        expenseClass: line.expenseClass,
+        fund: line.fund,
+        papCode: line.papCode ?? null,
+        uacsCode: line.uacsCode ?? null,
+        proposedAmount: Number(line.proposedAmount ?? 0),
+        recommendedAmount: line.recommendedAmount == null ? null : Number(line.recommendedAmount),
+        finalAmount: line.finalAmount == null ? null : Number(line.finalAmount),
+        activeCeiling,
+        committedIndicativeAbc: committedCents / 100,
+        remainingIndicativeBalance: (ceilingCents - committedCents) / 100,
+        proposalId: line.budgetProposalId,
+        proposalStatus: line.proposal?.status ?? null,
+        fiscalYear: line.proposal?.budget?.fiscalYear ?? null,
+        budgetStatus: line.proposal?.budget?.status ?? null,
+        ordinanceNo: line.proposal?.budget?.ordinanceNo ?? null,
+        departmentId: line.proposal?.departmentId ?? null,
+        departmentName: line.proposal?.office?.name ?? null,
+        departmentCode: line.proposal?.office?.code ?? null,
+        divisionId: line.divisionId ?? null,
+        divisionName: line.division?.name ?? null,
+        aipEntryId: line.aipEntryId ?? null,
+        aipReference: line.aipEntry?.reference ?? null,
+        aipTitle: line.aipEntry?.title ?? null,
+        linkedAppropriationId: approp?.id ?? null,
+        linkedAppropriationOrdinanceNo: approp?.ordinanceNo ?? null,
+      };
+    })
+  );
 };
 
 // ── Submission of the approved APP to the GPPB (Sec. 7.7.5) ──────────────────
@@ -427,12 +861,62 @@ const lockFundingLines = async (ids, transaction) => {
   for (const id of [...new Set(ids.filter(Boolean).map(Number))].sort((a, b) => a - b)) await Appropriation.findByPk(id, { transaction, lock: transaction.LOCK.UPDATE });
 };
 
+const lockBudgetProposalLines = async (ids, transaction) => {
+  for (const id of [...new Set(ids.filter(Boolean).map(Number))].sort((a, b) => a - b)) await BudgetProposalLine.findByPk(id, { transaction, lock: transaction.LOCK.UPDATE });
+};
+
 const validatePlanLinks = async (payload, { excludeAppEntryId, transaction, draft = false } = {}) => {
   await activeDepartment(payload.implementingUnitId, { transaction });
+  const { parentId } = await resolveDepartmentAndParent(payload.implementingUnitId, { transaction });
   const error = validateEntry(payload, { draft });
   if (error) throw workflowError(error, 400);
   if (!Number.isInteger(Number(payload.fiscalYear)) || Number(payload.fiscalYear) < 2000 || Number(payload.fiscalYear) > 2100) throw workflowError("A valid fiscal year is required.", 400);
   if (!["indicative", "final"].includes(payload.planCycle)) throw workflowError("Choose a valid procurement plan cycle.", 400);
+
+  if (payload.budgetProposalLineId) {
+    const balance = await proposalLineBalanceFor(payload.budgetProposalLineId, { excludeAppEntryId, transaction });
+    if (!balance) throw workflowError("The cited budget proposal line does not exist.", 404);
+
+    const { line } = balance;
+    const proposalFiscalYear = line.proposal?.budget?.fiscalYear;
+    if (Number(proposalFiscalYear) !== Number(payload.fiscalYear)) {
+      throw workflowError(
+        `Budget proposal line "${line.title}" belongs to FY ${proposalFiscalYear}, not FY ${payload.fiscalYear}.`,
+        400
+      );
+    }
+
+    const proposalDeptId = Number(line.proposal?.departmentId);
+    const unitId = Number(payload.implementingUnitId);
+    const unitBelongsToProposalDept = unitId === proposalDeptId || (parentId != null && Number(parentId) === proposalDeptId);
+    if (!unitBelongsToProposalDept) {
+      throw workflowError("The cited budget proposal line belongs to another department.", 400);
+    }
+    if (line.divisionId != null && Number(line.divisionId) !== unitId && unitId !== proposalDeptId) {
+      throw workflowError("The cited budget proposal line is assigned to another division.", 400);
+    }
+
+    if (line.aipEntryId) {
+      if (payload.aipEntryId && Number(line.aipEntryId) !== Number(payload.aipEntryId)) {
+        throw workflowError("The cited budget proposal line is linked to a different investment program (AIP) entry.", 400);
+      }
+      if (!payload.aipEntryId) payload.aipEntryId = line.aipEntryId;
+    }
+
+    if (payload.planCycle === "indicative" && payload.abc != null) {
+      if (cents(payload.abc) > balance.remainingCents) {
+        throw workflowError(
+          `An indicative ABC of ₱${money(payload.abc).toLocaleString()} exceeds the ₱${balance.remaining.toLocaleString()} ` +
+            `remaining under proposal line "${line.title}" (₱${balance.ceiling.toLocaleString()} budgeted, ` +
+            `₱${balance.committed.toLocaleString()} already planned in indicative PPMPs).`,
+          400,
+          { proposalLineBalance: balance }
+        );
+      }
+    }
+  }
+
+  let fundingLine = null;
   if (!draft || payload.appropriationId) {
     const funding = await validateAppropriation(payload.appropriationId, payload.abc, { excludeAppEntryId, cycle: payload.planCycle, fiscalYear: payload.fiscalYear, transaction });
     if (funding.error) throw workflowError(funding.error, 400, { balance: funding.balance });
@@ -440,16 +924,48 @@ const validatePlanLinks = async (payload, { excludeAppEntryId, transaction, draf
   if (!draft || payload.aipEntryId) {
     const programmed = await validateAipLink(payload.aipEntryId, payload.fiscalYear, { transaction });
     if (programmed.error) throw workflowError(programmed.error, 400);
-    if (programmed.aipEntry.implementingUnitId && Number(programmed.aipEntry.implementingUnitId) !== Number(payload.implementingUnitId)) throw workflowError("The investment program entry belongs to another implementing department.", 400);
+    if (
+      programmed.aipEntry.implementingUnitId &&
+      Number(programmed.aipEntry.implementingUnitId) !== Number(payload.implementingUnitId) &&
+      Number(programmed.aipEntry.implementingUnitId) !== Number(parentId)
+    ) {
+      throw workflowError("The investment program entry belongs to another implementing department.", 400);
+    }
   }
   if (payload.appropriationId) {
-    const fundingLine = await Appropriation.findByPk(payload.appropriationId, { transaction });
+    fundingLine = await Appropriation.findByPk(payload.appropriationId, { transaction });
     if (fundingLine.fiscalYear !== Number(payload.fiscalYear)) throw workflowError("The appropriation and procurement plan must use the same fiscal year.", 400);
-    if (fundingLine.departmentId && Number(fundingLine.departmentId) !== Number(payload.implementingUnitId)) throw workflowError("The appropriation is assigned to another department.", 400);
+    if (
+      payload.budgetProposalLineId &&
+      fundingLine.budgetProposalLineId &&
+      Number(fundingLine.budgetProposalLineId) !== Number(payload.budgetProposalLineId)
+    ) {
+      throw workflowError("The appropriation line cites a different budget proposal line than the PPMP.", 400);
+    }
+    if (!payload.budgetProposalLineId && fundingLine.budgetProposalLineId) {
+      payload.budgetProposalLineId = fundingLine.budgetProposalLineId;
+    }
+    await assertUnitCanChargeAppropriation({
+      appropriation: fundingLine,
+      unitId: payload.implementingUnitId,
+      amount: payload.abc ?? 0,
+      track: "planning",
+      excludeAppEntryId,
+      transaction,
+    });
   }
   if (payload.indicativeOriginId) {
     const origin = await AppEntry.findByPk(payload.indicativeOriginId, { transaction });
-    if (!origin || origin.planCycle !== "indicative" || origin.fiscalYear !== Number(payload.fiscalYear) || Number(origin.implementingUnitId) !== Number(payload.implementingUnitId)) throw workflowError("The indicative origin must be a plan for the same department and fiscal year.", 400);
+    const originUnitMatches = origin && (
+      Number(origin.implementingUnitId) === Number(payload.implementingUnitId) ||
+      Number(origin.implementingUnitId) === Number(parentId)
+    );
+    if (!origin || origin.planCycle !== "indicative" || origin.fiscalYear !== Number(payload.fiscalYear) || !originUnitMatches) {
+      throw workflowError("The indicative origin must be a plan for the same department and fiscal year.", 400);
+    }
+    if (!payload.budgetProposalLineId && origin.budgetProposalLineId) {
+      payload.budgetProposalLineId = origin.budgetProposalLineId;
+    }
   }
   const modeError = draft ? null : await validateModeAgainstCeilings(payload);
   if (modeError) throw workflowError(modeError, 400);
@@ -457,7 +973,7 @@ const validatePlanLinks = async (payload, { excludeAppEntryId, transaction, draf
 
 const editablePlan = (body) => {
   const payload = pickEditable(body, EDITABLE_APP_FIELDS);
-  for (const key of ["abc", "category", "procurementMode", "targetStartQuarter", "targetCompletionQuarter", "aipEntryId", "appropriationId", "justificationStatus", "quantity", "justification"]) {
+  for (const key of ["abc", "category", "procurementMode", "targetStartQuarter", "targetCompletionQuarter", "aipEntryId", "appropriationId", "budgetProposalLineId", "indicativeOriginId", "justificationStatus", "quantity", "justification"]) {
     if (Object.hasOwn(payload, key) && missingOptionalValue(payload[key])) payload[key] = null;
   }
   return payload;
@@ -469,15 +985,26 @@ export const createAppEntry = async (req, res) => {
   payload.fiscalYear = Number(payload.fiscalYear ?? new Date().getFullYear());
   payload.planCycle = payload.planCycle ?? "final";
   payload.procurementMode ??= null;
-  assertDepartmentScope(req, payload.implementingUnitId, APP_CENTRAL_PERMISSIONS, "procurement plans");
+  await assertDepartmentScope(req, payload.implementingUnitId, APP_CENTRAL_PERMISSIONS, "procurement plans");
   const entry = await withAuditTransaction(async (transaction, audit) => {
     await lockFundingLines([payload.appropriationId], transaction);
+    await lockBudgetProposalLines([payload.budgetProposalLineId], transaction);
     await validatePlanLinks(payload, { transaction, draft: true });
-    const created = await AppEntry.create({ ...payload, createdById: req.currentUser.id, status: "draft" }, { transaction });
+    const created = await AppEntry.create({ ...payload, createdById: req.currentUser.id, status: "draft", planStage: "ppmp" }, { transaction });
     await audit(actorAudit(req, { actionType: "app.created", entityRef: "appEntry", entityId: created.id, summary: `${created.projectTitle}: procurement plan created`, beforeState: null, afterState: recordState(created) }));
     return created;
   });
-  res.status(201).json(serialize(await AppEntry.findByPk(entry.id, withIncludes)));
+  const loaded = await AppEntry.findByPk(entry.id, withIncludes);
+  const [msMap, msPolicy] = await Promise.all([
+    loadLinkedStudiesMap([loaded]),
+    loadMarketScopingPolicy(),
+  ]);
+  res.status(201).json(
+    serialize(loaded, {
+      marketScopingStudies: msMap.get(Number(loaded.id)) ?? [],
+      marketScopingPolicy: msPolicy,
+    })
+  );
 };
 
 export const updateAppEntry = async (req, res) => {
@@ -487,26 +1014,172 @@ export const updateAppEntry = async (req, res) => {
   const body = editablePlan(req.body);
   const entry = await withAuditTransaction(async (transaction, audit) => {
     await lockFundingLines([initial.appropriationId, body.appropriationId], transaction);
+    await lockBudgetProposalLines([initial.budgetProposalLineId, body.budgetProposalLineId], transaction);
     const current = await AppEntry.findByPk(initial.id, { transaction, lock: transaction.LOCK.UPDATE });
     if (current.appropriationId !== initial.appropriationId) throw workflowError("The plan's funding changed. Reload before editing.");
     if (!isEditable(current.status)) throw workflowError(`This entry is in "${current.status}" and can no longer be edited.`);
-    assertDepartmentScope(req, current.implementingUnitId, APP_CENTRAL_PERMISSIONS, "procurement plans");
+    await assertDepartmentScope(req, current.implementingUnitId, APP_CENTRAL_PERMISSIONS, "procurement plans", { transaction });
     if (body.planCycle !== undefined && body.planCycle !== current.planCycle) throw workflowError("The plan cycle cannot be changed after creation. Create a new plan line for the other cycle.");
     const beforeState = recordState(current);
     const merged = { ...beforeState, ...body };
-    assertDepartmentScope(req, merged.implementingUnitId, APP_CENTRAL_PERMISSIONS, "procurement plans");
+    await assertDepartmentScope(req, merged.implementingUnitId, APP_CENTRAL_PERMISSIONS, "procurement plans", { transaction });
     await validatePlanLinks(merged, { excludeAppEntryId: current.id, transaction, draft: true });
+    if (!Object.hasOwn(body, "aipEntryId") && merged.aipEntryId !== current.aipEntryId) {
+      body.aipEntryId = merged.aipEntryId;
+    }
+    if (!Object.hasOwn(body, "budgetProposalLineId") && merged.budgetProposalLineId !== current.budgetProposalLineId) {
+      body.budgetProposalLineId = merged.budgetProposalLineId;
+    }
     await current.update(body, { transaction });
     await audit(actorAudit(req, { actionType: "app.updated", entityRef: "appEntry", entityId: current.id, summary: `${current.projectTitle}: procurement plan updated`, beforeState, afterState: recordState(current) }));
     return current;
   });
-  res.json(serialize(await AppEntry.findByPk(entry.id, withIncludes)));
+  const loaded = await AppEntry.findByPk(entry.id, withIncludes);
+  const [msMap, msPolicy] = await Promise.all([
+    loadLinkedStudiesMap([loaded]),
+    loadMarketScopingPolicy(),
+  ]);
+  res.json(
+    serialize(loaded, {
+      marketScopingStudies: msMap.get(Number(loaded.id)) ?? [],
+      marketScopingPolicy: msPolicy,
+    })
+  );
+};
+
+// Sec. 7.7.5 carry-forward: convert a prepared/approved indicative PPMP line
+// into an editable Final PPMP draft once the Appropriation Ordinance is enacted,
+// linking both indicativeOriginId and budgetProposalLineId for full auditability.
+export const carryForwardAppEntry = async (req, res) => {
+  const source = await AppEntry.findByPk(req.params.id);
+  if (!source) throw workflowError("Indicative procurement plan entry not found.", 404);
+  assertRecoveryNotHeld(source);
+  await assertDepartmentScope(req, source.implementingUnitId, APP_CENTRAL_PERMISSIONS, "procurement plans");
+
+  if (source.planCycle !== "indicative") {
+    throw workflowError("Only indicative PPMP entries can be carried forward to the Final APP.", 400);
+  }
+  if (["draft", "returned", "cancelled"].includes(source.status)) {
+    throw workflowError(
+      `Submit the indicative PPMP before carrying it forward to the Final APP (current status: "${source.status}").`,
+      409
+    );
+  }
+
+  const created = await withAuditTransaction(async (transaction, audit) => {
+    const lockedSource = await AppEntry.findByPk(source.id, { transaction, lock: transaction.LOCK.UPDATE });
+    const existingFinal = await AppEntry.findOne({
+      where: {
+        indicativeOriginId: lockedSource.id,
+        planCycle: "final",
+        status: { [Op.notIn]: RELEASED_APP_STATUSES },
+      },
+      transaction,
+    });
+    if (existingFinal) {
+      throw workflowError(
+        `This indicative PPMP has already been carried forward to Final APP entry #${existingFinal.id} ("${existingFinal.projectTitle}").`,
+        409
+      );
+    }
+
+    let targetAppropriationId = req.body?.appropriationId ? Number(req.body.appropriationId) : null;
+    if (!targetAppropriationId && lockedSource.budgetProposalLineId) {
+      const matchedAppropriation = await Appropriation.findOne({
+        where: {
+          budgetProposalLineId: lockedSource.budgetProposalLineId,
+          fiscalYear: lockedSource.fiscalYear,
+          status: "enacted",
+        },
+        order: [["id", "ASC"]],
+        transaction,
+      });
+      targetAppropriationId = matchedAppropriation?.id ?? null;
+    }
+
+    if (!targetAppropriationId) {
+      throw workflowError(
+        "No enacted appropriation was found for this indicative PPMP. Select an enacted appropriation before carrying forward.",
+        400
+      );
+    }
+
+    await lockFundingLines([targetAppropriationId], transaction);
+    await lockBudgetProposalLines([lockedSource.budgetProposalLineId], transaction);
+
+    const payload = {
+      projectTitle: lockedSource.projectTitle,
+      description: lockedSource.description,
+      categoryDetails: lockedSource.categoryDetails,
+      mfoId: lockedSource.mfoId,
+      papCode: lockedSource.papCode,
+      uacsCode: lockedSource.uacsCode,
+      category: lockedSource.category,
+      procurementMode: req.body?.procurementMode ?? lockedSource.procurementMode,
+      abc: req.body?.abc != null && req.body.abc !== "" ? Number(req.body.abc) : Number(lockedSource.abc),
+      unit: lockedSource.unit,
+      quantity: lockedSource.quantity,
+      fundSource: lockedSource.fundSource,
+      accountCode: lockedSource.accountCode,
+      targetStartQuarter: req.body?.targetStartQuarter ?? lockedSource.targetStartQuarter,
+      targetCompletionQuarter: req.body?.targetCompletionQuarter ?? lockedSource.targetCompletionQuarter,
+      justification: Object.hasOwn(req.body ?? {}, "justification") ? req.body.justification : lockedSource.justification,
+      justificationStatus: Object.hasOwn(req.body ?? {}, "justificationStatus")
+        ? req.body.justificationStatus
+        : lockedSource.justificationStatus,
+      fiscalYear: lockedSource.fiscalYear,
+      implementingUnitId: lockedSource.implementingUnitId,
+      appropriationId: targetAppropriationId,
+      aipEntryId: lockedSource.aipEntryId,
+      budgetProposalLineId: lockedSource.budgetProposalLineId ?? null,
+      indicativeOriginId: lockedSource.id,
+      planCycle: "final",
+      planStage: "ppmp",
+      earlyProcurement: false,
+      bidEvaluationCriteria: lockedSource.bidEvaluationCriteria,
+      procurementStrategy: lockedSource.procurementStrategy,
+    };
+
+    await validatePlanLinks(payload, { transaction, draft: true });
+    const entry = await AppEntry.create(
+      {
+        ...payload,
+        createdById: req.currentUser.id,
+        status: "draft",
+      },
+      { transaction }
+    );
+
+    await audit(
+      actorAudit(req, {
+        actionType: "app.carriedForward",
+        entityRef: "appEntry",
+        entityId: entry.id,
+        summary: `${entry.projectTitle}: carried forward from indicative PPMP #${lockedSource.id} to Final PPMP`,
+        beforeState: recordState(lockedSource),
+        afterState: recordState(entry),
+      })
+    );
+    return entry;
+  });
+
+  const loaded = await AppEntry.findByPk(created.id, withIncludes);
+  const [msMap, msPolicy] = await Promise.all([
+    loadLinkedStudiesMap([loaded]),
+    loadMarketScopingPolicy(),
+  ]);
+  res.status(201).json(
+    serialize(loaded, {
+      marketScopingStudies: msMap.get(Number(loaded.id)) ?? [],
+      marketScopingPolicy: msPolicy,
+    })
+  );
 };
 
 export const getAppEvidence = async (req, res) => {
   const entry = await AppEntry.findByPk(req.params.id);
   if (!entry) throw workflowError("Procurement plan not found.", 404);
-  assertDepartmentScope(req, entry.implementingUnitId, [...APP_CENTRAL_PERMISSIONS, "audit.viewAll"], "procurement evidence");
+  await assertDepartmentScope(req, entry.implementingUnitId, [...APP_CENTRAL_PERMISSIONS, "audit.viewAll"], "procurement evidence");
   const worksheet = await AppEvidenceWorksheet.findByPk(entry.id);
   res.json(procurementEvidence(entry, worksheet?.entries));
 };
@@ -516,7 +1189,7 @@ export const updateAppEvidence = async (req, res) => {
   const evidence = await withAuditTransaction(async (transaction, audit) => {
     const entry = await AppEntry.findByPk(req.params.id, { transaction, lock: transaction.LOCK.UPDATE });
     if (!entry) throw workflowError("Procurement plan not found.", 404);
-    assertDepartmentScope(req, entry.implementingUnitId, APP_CENTRAL_PERMISSIONS, "procurement evidence");
+    await assertDepartmentScope(req, entry.implementingUnitId, APP_CENTRAL_PERMISSIONS, "procurement evidence", { transaction });
     const next = evidenceUpdate(key, req.body, { clientConfirmation: isFy2025HistoricalAward(entry) });
     const worksheet = await AppEvidenceWorksheet.findByPk(entry.id, { transaction, lock: transaction.LOCK.UPDATE });
     const entries = { ...worksheet?.entries };
@@ -576,18 +1249,38 @@ export const transitionAppEntry = async (req, res) => {
   }
 
   // Section 13: state-changing operations run inside a transaction.
+  let marketScopingGate = null;
   await withAuditTransaction(async (transaction, audit) => {
     const fundingId = entry.appropriationId;
     await lockFundingLines([fundingId], transaction);
+    await lockBudgetProposalLines([entry.budgetProposalLineId], transaction);
     await entry.reload({ transaction, lock: transaction.LOCK.UPDATE });
     if (entry.appropriationId !== fundingId) throw workflowError("The plan's funding changed. Reload before continuing.");
     const beforeState = recordState(entry);
     const permission = permissionForTransition(action, entry.status);
     if (!permission || !req.permissions.has(permission)) throw workflowError("You do not have permission to perform this action.", 403);
-    if (["submit", "revise", "cancel"].includes(action)) assertDepartmentScope(req, entry.implementingUnitId, APP_CENTRAL_PERMISSIONS, "procurement plans");
+    if (["submit", "revise", "cancel"].includes(action)) await assertDepartmentScope(req, entry.implementingUnitId, APP_CENTRAL_PERMISSIONS, "procurement plans", { transaction });
     const transition = evaluateTransition({ action, currentStatus: entry.status, remarks });
     if (!transition.ok) throw workflowError(transition.message);
-    if (action === "submit") await validatePlanLinks(recordState(entry), { excludeAppEntryId: entry.id, transaction });
+    if (action === "submit") {
+      await validatePlanLinks(recordState(entry), { excludeAppEntryId: entry.id, transaction });
+      const [msMap, msPolicy] = await Promise.all([
+        loadLinkedStudiesMap([entry], { transaction }),
+        loadMarketScopingPolicy({ transaction }),
+      ]);
+      marketScopingGate = evaluateAppMarketScopingGate({
+        entry,
+        linkedStudies: msMap.get(Number(entry.id)) ?? [],
+        policy: msPolicy,
+      });
+      if (!marketScopingGate.allowed) {
+        throw workflowError(marketScopingGate.blockedReason, 409, {
+          code: marketScopingGate.code,
+          marketScopingWarnings: marketScopingGate.warnings,
+          marketScoping: marketScopingGate.summary,
+        });
+      }
+    }
     if (["revise", "cancel"].includes(action) && (await liveRequisitionsFor(entry.id, transaction)).length) throw workflowError("Live requisitions still use this plan. Return or complete them before changing it.");
     if (entry.status !== previousStatus) throw workflowError("This plan has already moved to another stage. Refresh before continuing.");
     if (["consolidate", "certify", "approve"].includes(action) && entry.createdById === req.currentUser.id) throw workflowError("Another authorized officer must review your procurement plan.", 403);
@@ -653,7 +1346,12 @@ export const transitionAppEntry = async (req, res) => {
     entityId: entry.id,
     summary: `${entry.projectTitle}: ${action}`,
     beforeState,
-    afterState: { ...recordState(entry), remarks: remarks?.trim() ?? null, ...(committee ? { members: committeeSnapshot(committee), quorum: committee.quorum, presidingMemberId: committee.presidingId } : {}) },
+    afterState: {
+      ...recordState(entry),
+      remarks: remarks?.trim() ?? null,
+      ...(committee ? { members: committeeSnapshot(committee), quorum: committee.quorum, presidingMemberId: committee.presidingId } : {}),
+      ...(marketScopingGate ? { marketScopingReadiness: marketScopingGate.readiness, marketScopingWarnings: marketScopingGate.warnings } : {}),
+    },
     }));
   });
 
@@ -670,5 +1368,15 @@ export const transitionAppEntry = async (req, res) => {
   }
 
   const updated = await AppEntry.findByPk(entry.id, withIncludes);
-  res.json(serialize(updated));
+  const [msMap, msPolicy] = await Promise.all([
+    loadLinkedStudiesMap([updated]),
+    loadMarketScopingPolicy(),
+  ]);
+  res.json({
+    ...serialize(updated, {
+      marketScopingStudies: msMap.get(Number(updated.id)) ?? [],
+      marketScopingPolicy: msPolicy,
+    }),
+    ...(marketScopingGate ? { marketScopingWarnings: marketScopingGate.warnings } : {}),
+  });
 };

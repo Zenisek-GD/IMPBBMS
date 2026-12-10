@@ -25,6 +25,148 @@ export const askDssPolicyAdvisor = ({ question, fiscalYear, history = [] } = {},
 export const fetchDssAiHistory = (params = {}) =>
   apiClient.get('/dss/ai/history', { params }).then((res) => res.data)
 
+export const fetchDssMethodology = () =>
+  apiClient.get('/dss/methodology').then((res) => res.data)
+
+export const simulateBudgetShift = (payload = {}) =>
+  apiClient.post('/dss/simulate-budget-shift', payload).then((res) => res.data)
+
+export const submitDssAiMessageFeedback = (messageId, payload = {}) =>
+  apiClient.post(`/dss/ai/messages/${messageId}/feedback`, payload).then((res) => res.data)
+
+export const fetchDssAiQualityMetrics = () =>
+  apiClient.get('/dss/ai/quality-metrics').then((res) => res.data)
+
+export const fetchDssAiThreads = (params = {}) =>
+  apiClient.get('/dss/ai/threads', { params }).then((res) => res.data)
+
+export const createDssAiThread = (payload = {}) =>
+  apiClient.post('/dss/ai/threads', payload).then((res) => res.data)
+
+export const fetchDssAiThread = (threadId) =>
+  apiClient.get(`/dss/ai/threads/${threadId}`).then((res) => res.data)
+
+export const deleteDssAiThread = (threadId) =>
+  apiClient.delete(`/dss/ai/threads/${threadId}`).then((res) => res.data)
+
+export const postDssAiThreadMessage = (threadId, payload = {}, { signal } = {}) =>
+  apiClient
+    .post(`/dss/ai/threads/${threadId}/messages`, payload, { timeout: 60000, signal })
+    .then((res) => res.data)
+
+export const postDssAiCopilot = (payload = {}, { signal } = {}) =>
+  apiClient.post('/dss/ai/copilot', payload, { timeout: 60000, signal }).then((res) => res.data)
+
+/**
+ * Streams a POST Server-Sent Events endpoint (`event: <name>\ndata: <json>\n\n`).
+ * Preserves first-party httpOnly session cookies and X-Requested-With CSRF protection.
+ */
+export const streamDssSse = async (path, payload = {}, { signal, onEvent } = {}) => {
+  const base = String(apiClient.defaults.baseURL ?? '/api').replace(/\/$/, '')
+  const url = `${base}${path.startsWith('/') ? path : `/${path}`}`
+  const response = await fetch(url, {
+    method: 'POST',
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'text/event-stream',
+      'X-Requested-With': 'XMLHttpRequest',
+    },
+    body: JSON.stringify(payload),
+    signal,
+  })
+
+  if (!response.ok) {
+    let message = `Request failed (${response.status}).`
+    let code = null
+    try {
+      const errJson = await response.json()
+      if (errJson?.message) message = errJson.message
+      if (errJson?.code) code = errJson.code
+    } catch {
+      /* non-JSON error body */
+    }
+    const err = new Error(message)
+    err.status = response.status
+    err.code = code
+    throw err
+  }
+
+  if (!response.body) {
+    throw new Error('Streaming response body is unavailable in this browser.')
+  }
+
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  let completedPayload = null
+  let streamError = null
+
+  const processBlock = (rawBlock) => {
+    const lines = rawBlock.split(/\r?\n/)
+    let eventName = 'message'
+    const dataLines = []
+    for (const line of lines) {
+      if (line.startsWith('event:')) {
+        eventName = line.slice(6).trim()
+      } else if (line.startsWith('data:')) {
+        dataLines.push(line.slice(5).trim())
+      }
+    }
+    if (dataLines.length === 0) return
+    const rawData = dataLines.join('\n')
+    let parsed = rawData
+    try {
+      parsed = JSON.parse(rawData)
+    } catch {
+      /* keep raw text */
+    }
+    if (eventName === 'complete') {
+      completedPayload = parsed
+    } else if (eventName === 'error') {
+      streamError = parsed
+    }
+    if (typeof onEvent === 'function') {
+      onEvent({ type: eventName, data: parsed })
+    }
+  }
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+      const blocks = buffer.split(/\r?\n\r?\n/)
+      buffer = blocks.pop() ?? ''
+      for (const block of blocks) {
+        if (block.trim()) processBlock(block)
+      }
+    }
+    if (buffer.trim()) processBlock(buffer)
+  } finally {
+    try {
+      reader.releaseLock()
+    } catch {
+      /* already released */
+    }
+  }
+
+  if (streamError) {
+    const err = new Error(streamError.message || 'AI advisory stream failed.')
+    err.status = streamError.statusCode ?? 500
+    err.code = streamError.code ?? 'AI_STREAM_ERROR'
+    throw err
+  }
+
+  return completedPayload
+}
+
+export const streamDssAiThreadMessage = (threadId, payload = {}, opts = {}) =>
+  streamDssSse(`/dss/ai/threads/${threadId}/stream`, payload, opts)
+
+export const streamDssAiCopilot = (payload = {}, opts = {}) =>
+  streamDssSse('/dss/ai/copilot/stream', payload, opts)
+
 // The server, rather than browser-side role heuristics, decides what may move
 // next in a workflow.  The dashboard only renders these safe display fields.
 export const fetchMyWork = (params = {}) => apiClient.get('/my-work', { params }).then((res) => res.data)
@@ -139,6 +281,9 @@ export const ACTION_LABELS = {
   'payment.released': 'Payment released',
   'dss.ai.brief.generated': 'AI decision support brief generated',
   'dss.ai.policy.queried': 'RA 12009 policy advisor queried',
+  'dss.ai.thread.created': 'AI advisory thread created',
+  'dss.ai.copilot.queried': 'Inline AI co-pilot queried',
+  'dss.ai.feedback.recorded': 'AI advisory feedback recorded',
 
   'access.denied': 'Access denied',
 }

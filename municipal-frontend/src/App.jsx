@@ -29,6 +29,9 @@ const DevelopmentPlanning = lazy(() => import('./pages/planning/DevelopmentPlann
 const BudgetPreparation = lazy(() => import('./pages/budget/BudgetPreparation'))
 const BudgetControls = lazy(() => import('./pages/budget/BudgetControls'))
 const AppEntries = lazy(() => import('./pages/app/AppEntries'))
+const MarketScoping = lazy(() => import('./pages/app/MarketScoping'))
+const MarketScopingForm = lazy(() => import('./pages/app/MarketScopingForm'))
+const MarketScopingDetail = lazy(() => import('./pages/app/MarketScopingDetail'))
 const PurchaseRequisitions = lazy(() => import('./pages/pr/PurchaseRequisitions'))
 const RfqManagement = lazy(() => import('./pages/bidding/RfqManagement'))
 const VendorVerification = lazy(() => import('./pages/bidding/VendorVerification'))
@@ -221,6 +224,39 @@ function App() {
             }
           >
             <Route path="/app-entries" element={<AppEntries />} />
+          </Route>
+
+          {/* ── Market Scoping (RA 12009 Sec. 10 & GPPB Res. No. 03-2025) ──── */}
+          <Route
+            element={
+              <RoleRoute allow={['departmentRequester', 'headOfOffice', 'bacSecretariat']} />
+            }
+          >
+            <Route path="/market-scoping/new" element={<MarketScopingForm />} />
+            <Route path="/market-scoping/:id/edit" element={<MarketScopingForm />} />
+          </Route>
+
+          <Route
+            element={
+              <RoleRoute
+                allow={[
+                  'departmentRequester',
+                  'headOfOffice',
+                  'bacSecretariat',
+                  'budgetOfficer',
+                  'hope',
+                  'bacChairperson',
+                  'bacViceChairperson',
+                  'bacMember',
+                  'twgMember',
+                  'internalAuditor',
+                  'planningOfficer',
+                ]}
+              />
+            }
+          >
+            <Route path="/market-scoping" element={<MarketScoping />} />
+            <Route path="/market-scoping/:id" element={<MarketScopingDetail />} />
           </Route>
 
           {/* ── Purchase requisitions ────────────────────────────────────────
@@ -425,6 +461,7 @@ function App() {
               <RoleRoute
                 allow={[
                   'budgetOfficer',
+                  'headOfOffice',
                   'hope',
                   'municipalAccountant',
                   'municipalTreasurer',

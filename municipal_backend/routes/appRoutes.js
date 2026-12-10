@@ -1,8 +1,11 @@
 import express from "express";
 import {
   listAppEntries,
+  getAppSummary,
+  getProposalLineOptions,
   createAppEntry,
   updateAppEntry,
+  carryForwardAppEntry,
   getAppEvidence,
   updateAppEvidence,
   transitionAppEntry,
@@ -10,6 +13,7 @@ import {
   recordGppbSubmission,
   contingencyStatus,
 } from "../controllers/appEntryController.js";
+import { traceAppEntry } from "../controllers/traceabilityController.js";
 import { requirePermission, requireAnyPermission } from "../middleware/permissionMiddleware.js";
 
 const router = express.Router();
@@ -17,10 +21,14 @@ const router = express.Router();
 // Observers hold app.viewPublished only; the controller narrows the query for
 // them so they never see drafts or pre-approval entries.
 router.get("/", requireAnyPermission("app.view", "app.viewPublished"), listAppEntries);
+router.get("/summary", requireAnyPermission("app.view", "app.viewPublished"), getAppSummary);
+router.get("/proposal-line-options", requireAnyPermission("app.view", "app.create"), getProposalLineOptions);
 
 router.get("/mode-suggestion", requireAnyPermission("app.view", "app.create"), getModeSuggestion);
 
 router.post("/", requirePermission("app.create"), createAppEntry);
+router.get("/:id/traceability", requireAnyPermission("app.view", "app.viewPublished"), traceAppEntry);
+router.post("/:id/carry-forward", requirePermission("app.create"), carryForwardAppEntry);
 router.patch("/:id", requirePermission("app.create"), updateAppEntry);
 router.get("/:id/evidence", requirePermission("app.view"), getAppEvidence);
 router.patch("/:id/evidence/:stage", requirePermission("app.create"), updateAppEvidence);

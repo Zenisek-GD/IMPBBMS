@@ -1,25 +1,39 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import {
   Sparkles,
   BookOpen,
   RefreshCw,
   Send,
+  Square,
   ShieldCheck,
   AlertTriangle,
   ChevronDown,
   ChevronUp,
   Lock,
-  CheckCircle2,
   Copy,
   Check,
   Trash2,
   Info,
   ArrowRight,
+  Plus,
+  Wrench,
+  ExternalLink,
+  SlidersHorizontal,
+  MessageSquare,
+  Printer,
+  ThumbsUp,
+  Flag,
 } from 'lucide-react'
 import * as insightsApi from '../../api/insights'
+import { useAuth } from '../../context/useAuth'
+import { resolveSafeDssRoute, labelForDssRoute } from '../../config/dssRoutes'
 import Card from '../../components/ui/Card'
 import Badge from '../../components/ui/Badge'
 import Button from '../../components/ui/Button'
+import AiMarkdown from '../../components/ai/AiMarkdown'
+import TechnicalTraceAccordion from '../../components/ai/TechnicalTraceAccordion'
+import DssPrintableMemoModal from '../../components/ai/DssPrintableMemoModal'
 
 const peso = (value) => `₱${Number(value ?? 0).toLocaleString('en-PH', { maximumFractionDigits: 0 })}`
 
@@ -30,8 +44,8 @@ const SEVERITY_TONES = {
 }
 
 const RETRIEVAL_LABELS = {
-  hybrid: 'Hybrid RAG',
-  'hybrid+live-dss': 'Hybrid RAG + Live Data',
+  hybrid: 'Hybrid RRF RAG',
+  'hybrid+live-dss': 'Hybrid RRF + Live Data',
   lexical: 'Lexical RAG',
   'lexical+live-dss': 'Lexical RAG + Live Data',
   'policy-gate': 'Compliance Safeguard',
@@ -41,13 +55,12 @@ const RETRIEVAL_LABELS = {
 
 const formatRetrievalMode = (mode) => RETRIEVAL_LABELS[mode] ?? mode ?? 'RAG'
 
-// Builds an immediate, zero-wait priority brief from live deterministic records
-// so officers know what to review at t=0ms while Gemini synthesizes (or offline).
-function buildInstantBrief({ fiscalYear, headline, riskSignals }) {
+function buildInstantBrief({ fiscalYear, headline, riskSignals, reallocationOpportunities = [], roleKey, permissions }) {
   const rev = riskSignals?.reversionRisks ?? []
   const split = riskSignals?.splittingRisks ?? []
   const ops = riskSignals?.operationalRisks ?? []
   const bid = riskSignals?.biddingRisks ?? []
+  const ms = riskSignals?.marketScopingRisks ?? []
   const summary = riskSignals?.summary ?? {}
   const totalFlags = Number(summary.total ?? 0)
   const highFlags = Number(summary.high ?? 0)
@@ -66,6 +79,7 @@ function buildInstantBrief({ fiscalYear, headline, riskSignals }) {
           : `${rev.length} Capital Outlay or active item(s) exceed remaining FY ${fiscalYear} procurement timelines.`,
       recommendedAction:
         'Confirm obligation feasibility with Budget Office and BAC; prioritize MOOE/PS lines before Dec 31 under LGC Sec. 322.',
+      targetRoute: '/budget/unexpended',
       citations: ['LGC Sec. 322', 'IRR Sec. 7.7.5'],
     })
   }
@@ -77,7 +91,19 @@ function buildInstantBrief({ fiscalYear, headline, riskSignals }) {
       title: `Check ${split.length} potential procurement splitting cluster${split.length === 1 ? '' : 's'}`,
       explanation: `${first.departmentCode} has ${first.prCount} sub-ceiling PRs totaling ${peso(first.combinedAmount)} within 30 days.`,
       recommendedAction: 'Verify item consolidation and mode justification with BAC and Internal Audit under IRR Sec. 22.',
+      targetRoute: '/purchase-requisitions',
       citations: ['IRR Sec. 22', 'IRR Sec. 34.2'],
+    })
+  }
+
+  if (ms.length > 0) {
+    priorities.push({
+      severity: ms[0].severity ?? 'medium',
+      title: `Resolve ${ms.length} Market Scoping compliance finding${ms.length === 1 ? '' : 's'}`,
+      explanation: ms[0].summary,
+      recommendedAction: 'Verify normalized market pricing, supplier funnel, and GPPB Sec. 10.4 matrix before APP/PR progression.',
+      targetRoute: '/market-scoping',
+      citations: ['RA 12009 Sec. 10 & IRR Sec. 10.4'],
     })
   }
 
@@ -87,6 +113,7 @@ function buildInstantBrief({ fiscalYear, headline, riskSignals }) {
       title: `Resolve ${ops.length} operational compliance bottleneck${ops.length === 1 ? '' : 's'}`,
       explanation: ops[0].summary,
       recommendedAction: 'Review statutory holds, failed-bidding reviews, or contract delay remedies with the responsible office.',
+      targetRoute: resolveSafeDssRoute('/secretariat/rfq', roleKey, permissions) ?? '/purchase-requisitions',
       citations: ['IRR Sec. 64', 'IRR Sec. 71'],
     })
   }
@@ -97,6 +124,7 @@ function buildInstantBrief({ fiscalYear, headline, riskSignals }) {
       title: `Inspect ${bid.length} bidding & competition indicator${bid.length === 1 ? '' : 's'}`,
       explanation: bid[0].summary,
       recommendedAction: 'Verify market outreach and non-restrictive technical specifications before award.',
+      targetRoute: resolveSafeDssRoute('/secretariat/rfq', roleKey, permissions),
       citations: ['IRR Sec. 65'],
     })
   }
@@ -106,7 +134,8 @@ function buildInstantBrief({ fiscalYear, headline, riskSignals }) {
       severity: 'low',
       title: 'No urgent compliance flags detected',
       explanation: `FY ${fiscalYear} shows ${peso(headline?.totalGrossExpenses)} spent out of ${peso(headline?.totalAppropriated)} enacted appropriation with zero active risk signals.`,
-      recommendedAction: 'Use the Compliance Advisor on the right for RA 12009 / LGC policy checks or switch to Supporting Data to inspect department pacing.',
+      recommendedAction: 'Use the streaming Compliance Advisor on the right for RA 12009 / LGC policy checks or What-If division budget simulations.',
+      targetRoute: '/budget/appropriations',
       citations: ['LGC Sec. 322', 'LGC Sec. 344'],
     })
   }
@@ -122,6 +151,7 @@ function buildInstantBrief({ fiscalYear, headline, riskSignals }) {
     roleLabel: 'Live Rule Summary',
     executiveSummary,
     priorities: priorities.slice(0, 4),
+    reallocationOpportunities,
     citations: [],
     retrievalMode: 'instant-live',
     instantSnapshot: true,
@@ -201,48 +231,81 @@ const AiAdvisoryPanel = forwardRef(function AiAdvisoryPanel(
     headline,
     aiStatus,
     riskSignals,
+    reallocationOpportunities = [],
+    expenseClassBreakdown = [],
+    yoyComparison = null,
+    lguThresholds = null,
     cachedBrief = null,
     isAdmin = false,
+    onOpenSandbox = null,
   },
   ref
 ) {
+  const navigate = useNavigate()
+  const { user } = useAuth()
+  const roleKey = user?.role ?? user?.Role?.key ?? ''
+  const permissionsKey = (user?.permissions ?? []).join(',')
+  const userPermissions = useMemo(
+    () => (permissionsKey ? permissionsKey.split(',') : []),
+    [permissionsKey]
+  )
   const [aiBrief, setAiBrief] = useState(cachedBrief)
   const [briefLoading, setBriefLoading] = useState(false)
   const [briefError, setBriefError] = useState('')
   const [copiedBrief, setCopiedBrief] = useState(false)
+  const [showPrintMemo, setShowPrintMemo] = useState(false)
 
+  // Persistent multi-turn thread + SSE streaming state
+  const [threads, setThreads] = useState([])
+  const [activeThreadId, setActiveThreadId] = useState(null)
+  const [messages, setMessages] = useState([])
   const [question, setQuestion] = useState('')
-  const [thread, setThread] = useState([])
-  const [askLoading, setAskLoading] = useState(false)
+  const [streaming, setStreaming] = useState(false)
+  const [streamStatus, setStreamStatus] = useState('')
+  const [activeTools, setActiveTools] = useState([])
+  const [streamedDraft, setStreamedDraft] = useState('')
   const [askError, setAskError] = useState('')
+  const [feedbackDraft, setFeedbackDraft] = useState({ messageId: null, note: '', submitting: false })
 
   const advisorCardRef = useRef(null)
   const inputRef = useRef(null)
   const briefAbortRef = useRef(null)
   const askAbortRef = useRef(null)
-  const threadRef = useRef([])
+  const activeThreadIdRef = useRef(null)
   const autoTriggeredRef = useRef(false)
 
   useEffect(() => {
-    threadRef.current = thread
-  }, [thread])
+    activeThreadIdRef.current = activeThreadId
+  }, [activeThreadId])
 
   const configured = Boolean(aiStatus?.configured)
 
   const instantBrief = useMemo(
-    () => buildInstantBrief({ fiscalYear, headline, riskSignals }),
-    [fiscalYear, headline, riskSignals]
+    () =>
+      buildInstantBrief({
+        fiscalYear,
+        headline,
+        riskSignals,
+        reallocationOpportunities,
+        roleKey,
+        permissions: userPermissions,
+      }),
+    [fiscalYear, headline, riskSignals, reallocationOpportunities, roleKey, userPermissions]
   )
 
   const activeBrief = aiBrief ?? instantBrief
+  const briefOpportunities =
+    activeBrief.reallocationOpportunities?.length > 0
+      ? activeBrief.reallocationOpportunities
+      : reallocationOpportunities
 
   const starterQuestions = useMemo(() => {
     const fyTag = String(fiscalYear) === 'all' ? 'this year' : `FY ${fiscalYear}`
     const prompts = []
     if ((riskSignals?.reversionRisks?.length ?? 0) > 0) {
       prompts.push({
-        label: 'Which offices risk Dec 31 reversion?',
-        query: `Which departments have the largest ${fyTag} year-end reversion exposure right now and what LGC Sec. 322 actions apply?`,
+        label: 'Dec 31 reversion exposure',
+        query: `Which departments and divisions have the largest ${fyTag} year-end reversion exposure right now and what LGC Sec. 322 actions apply?`,
       })
     } else {
       prompts.push({
@@ -252,12 +315,16 @@ const AiAdvisoryPanel = forwardRef(function AiAdvisoryPanel(
     }
     prompts.push(
       {
-        label: 'When is a pre-bid conference mandatory?',
-        query: 'When is a pre-bid conference mandatory under RA 12009?',
+        label: 'What-If: Division budget pools',
+        query: `Inspect our ${fyTag} department and division budget pools and identify where an intra-appropriation ceiling shift could relieve high-utilization divisions.`,
       },
       {
         label: 'Our SVP ceiling & splitting rules',
-        query: 'What is the Small Value Procurement ceiling for our municipality and what counts as splitting?',
+        query: 'What is the Small Value Procurement ceiling for our municipality and check if there are any unit or cross-division PR splitting risks?',
+      },
+      {
+        label: 'When is pre-bid mandatory?',
+        query: 'When is a pre-bid conference mandatory under RA 12009 IRR Sec. 51.1?',
       }
     )
     return prompts
@@ -291,9 +358,7 @@ const AiAdvisoryPanel = forwardRef(function AiAdvisoryPanel(
     [fiscalYear]
   )
 
-  // Smart auto-synthesis: if GET /api/dss already hydrated a valid cached AI brief,
-  // do nothing (0ms, zero API cost). Otherwise auto-synthesize ONCE after a short
-  // debounce so rapid fiscal-year switches never waste quota or rate limits.
+  // Smart auto-synthesis once per panel mount if no cached brief hydrated
   useEffect(() => {
     if (!configured || cachedBrief || autoTriggeredRef.current) return undefined
     autoTriggeredRef.current = true
@@ -306,18 +371,25 @@ const AiAdvisoryPanel = forwardRef(function AiAdvisoryPanel(
     }
   }, [configured, cachedBrief, fetchBrief])
 
-  // Load persisted Q&A history for this officer and fiscal year
+  // Load persisted threads for this officer and fiscal year
   useEffect(() => {
     let cancelled = false
     insightsApi
-      .fetchDssAiHistory({ fiscalYear })
-      .then((rows) => {
-        if (!cancelled && Array.isArray(rows) && rows.length > 0) {
-          setThread(rows.slice(-6))
+      .fetchDssAiThreads({ fiscalYear })
+      .then(async (list) => {
+        if (cancelled || !Array.isArray(list)) return
+        setThreads(list)
+        if (list.length > 0) {
+          const latest = list[0]
+          setActiveThreadId(latest.id)
+          const full = await insightsApi.fetchDssAiThread(latest.id).catch(() => null)
+          if (!cancelled && full?.messages) {
+            setMessages(full.messages)
+          }
         }
       })
       .catch(() => {
-        /* non-blocking history load */
+        /* non-blocking thread load */
       })
     return () => {
       cancelled = true
@@ -325,6 +397,67 @@ const AiAdvisoryPanel = forwardRef(function AiAdvisoryPanel(
       askAbortRef.current?.abort()
     }
   }, [fiscalYear])
+
+  const handleSelectThread = async (threadIdRaw) => {
+    if (!threadIdRaw) {
+      setActiveThreadId(null)
+      setMessages([])
+      setStreamedDraft('')
+      setAskError('')
+      return
+    }
+    const id = Number(threadIdRaw)
+    setActiveThreadId(id)
+    setAskError('')
+    setStreamedDraft('')
+    try {
+      const full = await insightsApi.fetchDssAiThread(id)
+      setMessages(Array.isArray(full?.messages) ? full.messages : [])
+    } catch {
+      setAskError('Could not load messages for that thread.')
+    }
+  }
+
+  const handleNewThread = async () => {
+    askAbortRef.current?.abort()
+    setStreaming(false)
+    setAskError('')
+    setStreamedDraft('')
+    setActiveTools([])
+    try {
+      const created = await insightsApi.createDssAiThread({
+        fiscalYear,
+        scopeContext: 'dss',
+        title: 'New Advisory Thread',
+      })
+      setThreads((prev) => [created, ...prev])
+      setActiveThreadId(created.id)
+      setMessages([])
+      inputRef.current?.focus()
+    } catch (err) {
+      setAskError(err?.response?.data?.message || 'Could not create a new advisory thread.')
+    }
+  }
+
+  const handleDeleteThread = async () => {
+    if (!activeThreadId) return
+    askAbortRef.current?.abort()
+    setStreaming(false)
+    const idToDelete = activeThreadId
+    try {
+      await insightsApi.deleteDssAiThread(idToDelete)
+      const remaining = threads.filter((t) => t.id !== idToDelete)
+      setThreads(remaining)
+      if (remaining.length > 0) {
+        await handleSelectThread(remaining[0].id)
+      } else {
+        setActiveThreadId(null)
+        setMessages([])
+      }
+    } catch (err) {
+      setAskError(err?.response?.data?.message || 'Could not delete advisory thread.')
+    }
+  }
 
   const handleCopyBrief = async () => {
     if (!activeBrief) return
@@ -349,31 +482,86 @@ const AiAdvisoryPanel = forwardRef(function AiAdvisoryPanel(
       const controller = new AbortController()
       askAbortRef.current = controller
 
-      setQuestion(trimmed)
-      setAskLoading(true)
+      setQuestion('')
+      setStreaming(true)
       setAskError('')
+      setStreamedDraft('')
+      setActiveTools([])
+      setStreamStatus('Preparing statutory search & live tools…')
 
-      const historyPayload = threadRef.current
-        .filter((turn) => !turn.refused && turn.question && turn.answer)
-        .slice(-4)
-        .map((turn) => ({ question: turn.question, answer: turn.answer }))
-
+      let targetThreadId = activeThreadIdRef.current
       try {
-        const result = await insightsApi.askDssPolicyAdvisor(
-          { question: trimmed, fiscalYear, history: historyPayload },
-          { signal: controller.signal }
+        if (!targetThreadId) {
+          const created = await insightsApi.createDssAiThread({
+            fiscalYear,
+            scopeContext: 'dss',
+            title: 'New Advisory Thread',
+          })
+          targetThreadId = created.id
+          activeThreadIdRef.current = created.id
+          setActiveThreadId(created.id)
+          setThreads((prev) => [created, ...prev])
+        }
+
+        // Optimistic user bubble
+        const tempId = `temp-user-${Date.now()}`
+        setMessages((prev) => [
+          ...prev,
+          { id: tempId, role: 'user', content: trimmed, createdAt: new Date().toISOString() },
+        ])
+
+        const completed = await insightsApi.streamDssAiThreadMessage(
+          targetThreadId,
+          { question: trimmed, fiscalYear },
+          {
+            signal: controller.signal,
+            onEvent: ({ type, data }) => {
+              if (type === 'status') {
+                setStreamStatus(data?.message || 'Analyzing…')
+              } else if (type === 'tool') {
+                setActiveTools((prev) => {
+                  if (data.phase === 'start') {
+                    return [...prev, { tool: data.tool, label: data.label, phase: 'running' }]
+                  }
+                  const idx = prev.findIndex((t) => t.tool === data.tool && t.phase === 'running')
+                  if (idx >= 0) {
+                    const next = [...prev]
+                    next[idx] = { ...next[idx], phase: 'done', ok: data.ok, durationMs: data.durationMs }
+                    return next
+                  }
+                  return prev
+                })
+              } else if (type === 'token' && data?.text) {
+                setStreamedDraft((prev) => prev + data.text)
+              }
+            },
+          }
         )
-        if (!controller.signal.aborted) {
-          setThread((prev) => [...prev.slice(-7), result])
-          setQuestion('')
+
+        if (!controller.signal.aborted && completed) {
+          const savedUser = completed.userMessage
+          const savedAssistant = completed.assistantMessage
+          setMessages((prev) => [
+            ...prev.filter((m) => m.id !== tempId),
+            ...(savedUser ? [savedUser] : []),
+            ...(savedAssistant ? [savedAssistant] : []),
+          ])
+          if (completed.thread) {
+            setThreads((prev) => {
+              const others = prev.filter((t) => t.id !== completed.thread.id)
+              return [completed.thread, ...others]
+            })
+          }
+          setStreamedDraft('')
         }
       } catch (err) {
-        if (err?.code === 'ERR_CANCELED' || controller.signal.aborted) return
-        setAskError(
-          err?.response?.data?.message || 'Unable to reach the RA 12009 Compliance Advisor right now.'
-        )
+        if (err?.name === 'AbortError' || controller.signal.aborted) return
+        setAskError(err?.message || 'Unable to reach the RA 12009 Compliance Advisor right now.')
       } finally {
-        if (!controller.signal.aborted) setAskLoading(false)
+        if (!controller.signal.aborted) {
+          setStreaming(false)
+          setStreamStatus('')
+        }
       }
     },
     [fiscalYear]
@@ -391,6 +579,33 @@ const AiAdvisoryPanel = forwardRef(function AiAdvisoryPanel(
     [submitQuestion]
   )
 
+  const handleRateMessage = async (messageId, rating, note = null) => {
+    if (!messageId) return
+    setFeedbackDraft((prev) => ({ ...prev, submitting: true }))
+    try {
+      const res = await insightsApi.submitDssAiMessageFeedback(messageId, {
+        rating,
+        ...(note ? { note } : {}),
+      })
+      const updated = res?.message
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === messageId
+            ? {
+                ...m,
+                feedbackRating: updated?.feedbackRating ?? rating,
+                feedbackNote: updated?.feedbackNote ?? note ?? null,
+              }
+            : m
+        )
+      )
+      setFeedbackDraft({ messageId: null, note: '', submitting: false })
+    } catch (err) {
+      setAskError(err?.response?.data?.message || 'Could not record feedback right now.')
+      setFeedbackDraft((prev) => ({ ...prev, submitting: false }))
+    }
+  }
+
   const handleAskSubmit = (event) => {
     event.preventDefault()
     submitQuestion(question)
@@ -399,20 +614,17 @@ const AiAdvisoryPanel = forwardRef(function AiAdvisoryPanel(
   const handleKeyDown = (event) => {
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault()
-      if (!askLoading && question.trim().length >= 5) {
+      if (!streaming && question.trim().length >= 5) {
         submitQuestion(question)
       }
     }
   }
 
-  const latestReply = thread.at(-1) ?? null
-  const earlierReplies = thread.length > 1 ? thread.slice(0, -1).reverse() : []
-
   const isLiveAi = Boolean(aiBrief && !aiBrief.degradedFallback)
 
   return (
     <div className="grid items-start gap-5 lg:grid-cols-12">
-      {/* ── LEFT (7 cols): Immediate AI Executive Brief ──────────────────────── */}
+      {/* ── LEFT (7 cols): Role-Tailored AI Priority Brief ───────────────────── */}
       <Card
         className="lg:col-span-7"
         title="Priority Brief"
@@ -432,6 +644,15 @@ const AiAdvisoryPanel = forwardRef(function AiAdvisoryPanel(
                 {configured ? 'Live Snapshot' : 'Rules Only'}
               </Badge>
             )}
+            <Button
+              size="sm"
+              variant="secondary"
+              icon={Printer}
+              onClick={() => setShowPrintMemo(true)}
+              title="Preview and print formal LFC/BAC compliance memorandum"
+            >
+              Print Memo
+            </Button>
             <Button
               size="sm"
               variant="secondary"
@@ -455,7 +676,6 @@ const AiAdvisoryPanel = forwardRef(function AiAdvisoryPanel(
           </div>
         }
       >
-        {/* Status notes only when actually needed */}
         {!configured && (
           <div className="mb-4 flex items-start gap-2.5 rounded-md border border-warning/30 bg-warning/10 px-3.5 py-2.5 text-xs text-text-secondary">
             <Info size={14} className="mt-0.5 shrink-0 text-warning" />
@@ -488,7 +708,6 @@ const AiAdvisoryPanel = forwardRef(function AiAdvisoryPanel(
           </div>
         )}
 
-        {/* Executive Takeaway */}
         <div>
           <p className="max-w-[68ch] text-[14px] leading-relaxed font-medium text-navy">
             {activeBrief.executiveSummary}
@@ -502,7 +721,6 @@ const AiAdvisoryPanel = forwardRef(function AiAdvisoryPanel(
           </p>
         </div>
 
-        {/* Flat hairline-separated Priority Actions (zero nested cards) */}
         {activeBrief.priorities?.length > 0 && (
           <div className="mt-5 border-t border-border-muted pt-4">
             <h3 className="text-[12px] font-semibold text-text-secondary">What to review first</h3>
@@ -528,7 +746,7 @@ const AiAdvisoryPanel = forwardRef(function AiAdvisoryPanel(
                           <span className="font-semibold">Next step:</span>{' '}
                           <span className="text-text-secondary">{item.recommendedAction}</span>
                         </p>
-                        <div className="mt-2 flex flex-wrap items-center gap-2">
+                        <div className="mt-2 flex flex-wrap items-center gap-2.5">
                           {item.citations?.map((citeRef) => (
                             <span
                               key={citeRef}
@@ -537,6 +755,20 @@ const AiAdvisoryPanel = forwardRef(function AiAdvisoryPanel(
                               {citeRef}
                             </span>
                           ))}
+                          {(() => {
+                            const safeRoute = resolveSafeDssRoute(item.targetRoute, roleKey, userPermissions)
+                            if (!safeRoute || safeRoute === '/dss') return null
+                            return (
+                              <button
+                                type="button"
+                                onClick={() => navigate(safeRoute)}
+                                className="inline-flex items-center gap-1 rounded border border-border-muted bg-surface px-2 py-0.5 text-[11.5px] font-medium text-navy transition-colors hover:border-accent hover:text-accent"
+                              >
+                                <span>Open {labelForDssRoute(safeRoute)}</span>
+                                <ExternalLink size={11} />
+                              </button>
+                            )
+                          })()}
                           <button
                             type="button"
                             onClick={() =>
@@ -559,88 +791,328 @@ const AiAdvisoryPanel = forwardRef(function AiAdvisoryPanel(
           </div>
         )}
 
+        {/* Deterministic Division Reallocation Opportunities */}
+        {briefOpportunities.length > 0 && (
+          <div className="mt-5 border-t border-border-muted pt-4">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="flex items-center gap-1.5 text-[12px] font-semibold text-navy">
+                <SlidersHorizontal size={13} className="text-accent" />
+                Intra-Appropriation Division Reallocation Opportunities
+              </h3>
+              <Badge tone="info">Advisory · LGC Sec. 305/336</Badge>
+            </div>
+            <ul className="mt-2 divide-y divide-border-muted rounded-md border border-border-muted bg-sidebar/40">
+              {briefOpportunities.slice(0, 3).map((opp, idx) => (
+                <li key={`${opp.appropriationId}-${opp.fromDivisionCode}-${idx}`} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-xs">
+                  <div className="min-w-0 flex-1">
+                    <p className="font-medium text-navy">
+                      {opp.departmentCode || opp.ordinanceNo}: {opp.fromDivisionCode} ({opp.fromUtilizationPct}% used) → {opp.toDivisionCode} ({opp.toUtilizationPct}% used)
+                    </p>
+                    <p className="mt-0.5 text-[11.5px] text-text-secondary">
+                      Shiftable surplus: <strong className="tabular-nums text-navy">{peso(opp.shiftableSurplus)}</strong> · {opp.toDivisionCode} remaining: <span className="tabular-nums">{peso(opp.toRemaining)}</span>
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {typeof onOpenSandbox === 'function' && (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        icon={SlidersHorizontal}
+                        onClick={() => {
+                          const suggestedAmt = Math.max(25_000, Math.round(opp.shiftableSurplus * 0.5))
+                          onOpenSandbox({
+                            appropriationId: opp.appropriationId,
+                            fromUnitId: String(opp.fromDivisionId),
+                            toUnitId: String(opp.toDivisionId),
+                            amount: Math.min(suggestedAmt, opp.shiftableSurplus),
+                          })
+                        }}
+                      >
+                        Open Sandbox
+                      </Button>
+                    )}
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={streaming}
+                      onClick={() => {
+                        const suggestedAmt = Math.max(25_000, Math.round(opp.shiftableSurplus * 0.5))
+                        submitQuestion(
+                          `Simulate shifting ₱${suggestedAmt.toLocaleString('en-PH')} under Appropriation #${opp.appropriationId} from Division #${opp.fromDivisionId} (${opp.fromDivisionCode}) to Division #${opp.toDivisionId} (${opp.toDivisionCode}). Is it feasible without violating committed floors?`
+                        )
+                      }}
+                    >
+                      Ask AI
+                    </Button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
         <CitationList citations={activeBrief.citations} />
 
         <footer className="mt-4 flex items-start gap-2 border-t border-border-muted pt-3 text-[11px] leading-relaxed text-text-faint">
           <Lock size={12} className="mt-0.5 shrink-0 text-text-faint" />
           <span>
-            Privacy-safe advisory: only anonymized totals and RA 12009 / LGC provisions are sent to Gemini — never vendor names, PII, or sealed bids. Final decisions remain with authorized officers.
+            Privacy-safe advisory: only anonymized totals, read-only tool outputs, and RA 12009 / LGC provisions are sent to Gemini — never vendor names, PII, or sealed bids. Final decisions remain with authorized officers.
           </span>
         </footer>
       </Card>
+      {showPrintMemo && (
+        <DssPrintableMemoModal
+          fiscalYear={fiscalYear}
+          headline={headline}
+          brief={activeBrief}
+          riskSignals={riskSignals}
+          expenseClassBreakdown={expenseClassBreakdown}
+          yoyComparison={yoyComparison}
+          lguThresholds={lguThresholds}
+          user={user}
+          onClose={() => setShowPrintMemo(false)}
+        />
+      )}
 
-      {/* ── RIGHT (5 cols): Ask RA 12009 Compliance Advisor ──────────────────── */}
+      {/* ── RIGHT (5 cols): Persistent Multi-Turn Streaming Compliance Advisor ── */}
       <div ref={advisorCardRef} className="lg:col-span-5">
         <Card
-          title="Ask Compliance Advisor"
+          title="Compliance Advisor"
           icon={BookOpen}
           action={
-            <div className="flex items-center gap-2">
-              {thread.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setThread([])}
-                  title="Clear Q&A thread"
-                  className="inline-flex items-center gap-1 rounded-md border border-border-muted px-2 py-1 text-[11.5px] text-text-faint transition-colors hover:border-border-strong hover:text-navy"
-                >
-                  <Trash2 size={12} />
-                  <span>Clear</span>
-                </button>
-              )}
+            <div className="flex items-center gap-1.5">
               <Badge tone="neutral">{aiStatus?.indexedChunks ?? 0} IRR rules</Badge>
+              <Button
+                size="sm"
+                variant="secondary"
+                icon={Plus}
+                onClick={handleNewThread}
+                title="Start a fresh persistent conversation thread"
+              >
+                New
+              </Button>
             </div>
           }
         >
-          <p className="text-[13px] leading-relaxed text-text-secondary">
-            Ask in English or Taglish about RA 12009, LGC Sec. 305–344, or live{' '}
-            {String(fiscalYear) === 'all' ? 'municipal' : `FY ${fiscalYear}`} numbers.
+          {/* Thread Selector Bar */}
+          {threads.length > 0 && (
+            <div className="mb-3 flex items-center gap-2 rounded-md border border-border-muted bg-sidebar/50 px-2.5 py-1.5">
+              <MessageSquare size={13} className="shrink-0 text-text-faint" />
+              <label htmlFor="dss-thread-select" className="sr-only">
+                Select advisory conversation thread
+              </label>
+              <select
+                id="dss-thread-select"
+                value={activeThreadId ?? ''}
+                onChange={(e) => handleSelectThread(e.target.value)}
+                className="min-w-0 flex-1 truncate bg-transparent text-xs font-medium text-navy focus:outline-none"
+              >
+                {threads.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.title} ({t.fiscalYear === 'all' ? 'All FY' : `FY ${t.fiscalYear}`})
+                  </option>
+                ))}
+              </select>
+              {activeThreadId && (
+                <button
+                  type="button"
+                  onClick={handleDeleteThread}
+                  aria-label="Delete active thread"
+                  title="Delete active thread"
+                  className="rounded p-1 text-text-faint transition-colors hover:bg-surface hover:text-danger"
+                >
+                  <Trash2 size={13} />
+                </button>
+              )}
+            </div>
+          )}
+
+          <p className="text-[12.5px] leading-relaxed text-text-secondary">
+            Multi-turn advisor with live read-only tools &amp; What-If simulator. Ask in English or Taglish about RA 12009, LGC Sec. 305–344, Market Scoping, or division pools.
           </p>
 
-          <form onSubmit={handleAskSubmit} className="mt-3 space-y-2.5">
-            <label htmlFor="dss-policy-question" className="sr-only">
-              Ask a municipal procurement or budget compliance question
-            </label>
-            <textarea
-              ref={inputRef}
-              id="dss-policy-question"
-              rows={3}
-              maxLength={600}
-              value={question}
-              onChange={(e) => setQuestion(e.target.value)}
-              onKeyDown={handleKeyDown}
-              placeholder="e.g., Which departments face Dec 31 reversion right now, or is pre-bid mandatory for ₱4.2M?"
-              className="w-full rounded-md border border-border-strong bg-surface px-3 py-2 text-[13px] text-navy placeholder:text-text-faint focus:border-accent focus:ring-2 focus:ring-accent/15 focus:outline-none"
-            />
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-[11px] text-text-faint">
-                Press Enter to ask · Shift+Enter for new line
-              </span>
-              <Button
-                type="submit"
-                size="sm"
-                variant="primary"
-                icon={Send}
-                disabled={askLoading || question.trim().length < 5}
-              >
-                {askLoading ? 'Checking IRR…' : 'Ask'}
-              </Button>
-            </div>
-          </form>
-
-          {/* Compact one-tap starter questions */}
-          <div className="mt-3 flex flex-wrap gap-1.5">
+          {/* Compact one-tap starter & What-If chips */}
+          <div className="mt-2.5 flex flex-wrap gap-1.5">
             {starterQuestions.map((item) => (
               <button
                 key={item.label}
                 type="button"
-                disabled={askLoading}
+                disabled={streaming}
                 onClick={() => submitQuestion(item.query)}
-                className="rounded-full border border-border-muted bg-sidebar px-3 py-1 text-[12px] text-text-secondary transition-colors hover:border-border-strong hover:text-navy disabled:opacity-50"
+                className="rounded-full border border-border-muted bg-sidebar px-2.5 py-1 text-[11.5px] text-text-secondary transition-colors hover:border-accent hover:text-accent disabled:opacity-50"
               >
                 {item.label}
               </button>
             ))}
           </div>
+
+          {/* Conversation History */}
+          {(messages.length > 0 || streaming) && (
+            <div
+              aria-live="polite"
+              className="mt-4 max-h-[34rem] space-y-3 overflow-y-auto border-t border-border-muted pt-3 pr-1"
+            >
+              {messages.map((msg, idx) => {
+                const isUser = msg.role === 'user'
+                if (isUser) {
+                  return (
+                    <div key={msg.id ?? `u-${idx}`} className="flex justify-end">
+                      <div className="max-w-[90%] rounded-lg bg-accent px-3 py-2 text-[12.5px] leading-relaxed text-accent-fg">
+                        {msg.content}
+                      </div>
+                    </div>
+                  )
+                }
+                return (
+                  <div
+                    key={msg.id ?? `a-${idx}`}
+                    className="rounded-lg border border-border-muted bg-surface p-3.5"
+                  >
+                    <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+                      <span className="flex items-center gap-1.5 text-[11.5px] font-semibold text-navy">
+                        {msg.refused ? (
+                          <>
+                            <AlertTriangle size={13} className="text-warning" />
+                            Compliance Safeguard
+                          </>
+                        ) : msg.grounded ? (
+                          <>
+                            <ShieldCheck size={13} className="text-success" />
+                            Grounded Advisory
+                          </>
+                        ) : (
+                          <>
+                            <Info size={13} className="text-warning" />
+                            Verify Official IRR
+                          </>
+                        )}
+                      </span>
+                      <span className="tabular-nums text-[10.5px] text-text-faint">
+                        {msg.modelTier ? `${msg.modelTier === 'deep' ? 'Deep' : 'Fast'} · ` : ''}
+                        {msg.latencyMs != null ? `${msg.latencyMs} ms` : ''}
+                      </span>
+                    </div>
+
+                    <AiMarkdown content={msg.content} />
+
+                    <CitationList citations={msg.citations} />
+                    <TechnicalTraceAccordion trace={msg.technicalTrace} />
+
+                    {typeof msg.id === 'number' && !msg.refused && (
+                      <div className="mt-2.5 border-t border-border-muted/70 pt-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                          <span className="text-text-faint">
+                            {msg.feedbackRating === 'helpful'
+                              ? 'Marked helpful — thank you for calibrating AI DSS.'
+                              : msg.feedbackRating === 'inaccurate'
+                                ? 'Flagged for compliance review.'
+                                : 'Was this advisory accurate and useful?'}
+                          </span>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={feedbackDraft.submitting}
+                              onClick={() => handleRateMessage(msg.id, 'helpful')}
+                              className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 transition-colors ${
+                                msg.feedbackRating === 'helpful'
+                                  ? 'border-success/40 bg-success/10 font-medium text-success'
+                                  : 'border-border-muted bg-sidebar text-text-secondary hover:border-success/40 hover:text-success'
+                              }`}
+                            >
+                              <ThumbsUp size={11} />
+                              <span>Helpful</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={feedbackDraft.submitting}
+                              onClick={() =>
+                                setFeedbackDraft((prev) =>
+                                  prev.messageId === msg.id
+                                    ? { messageId: null, note: '', submitting: false }
+                                    : { messageId: msg.id, note: msg.feedbackNote ?? '', submitting: false }
+                                )
+                              }
+                              className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 transition-colors ${
+                                msg.feedbackRating === 'inaccurate'
+                                  ? 'border-warning/40 bg-warning/10 font-medium text-warning'
+                                  : 'border-border-muted bg-sidebar text-text-secondary hover:border-warning/40 hover:text-warning'
+                              }`}
+                            >
+                              <Flag size={11} />
+                              <span>Report issue</span>
+                            </button>
+                          </div>
+                        </div>
+
+                        {feedbackDraft.messageId === msg.id && (
+                          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                            <input
+                              type="text"
+                              maxLength={300}
+                              value={feedbackDraft.note}
+                              onChange={(e) =>
+                                setFeedbackDraft((prev) => ({ ...prev, note: e.target.value }))
+                              }
+                              placeholder="Optional: what citation or number looked wrong? (max 300 chars)"
+                              className="min-w-0 flex-1 rounded border border-border-muted bg-sidebar px-2.5 py-1 text-[11.5px] text-navy focus:border-accent focus:outline-none"
+                            />
+                            <Button
+                              size="sm"
+                              variant="warning"
+                              disabled={feedbackDraft.submitting}
+                              onClick={() =>
+                                handleRateMessage(msg.id, 'inaccurate', feedbackDraft.note.trim() || null)
+                              }
+                            >
+                              Submit flag
+                            </Button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )
+              })}
+
+              {/* Live Streaming Turn */}
+              {streaming && (
+                <div className="rounded-lg border border-accent/30 bg-sidebar/40 p-3.5 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-medium text-navy">{streamStatus || 'Streaming advisory response…'}</span>
+                  </div>
+                  {activeTools.length > 0 && (
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {activeTools.map((t, i) => (
+                        <span
+                          key={`${t.tool}-${i}`}
+                          className="inline-flex items-center gap-1.5 rounded-full border border-border-muted bg-surface px-2.5 py-0.5 text-[11px] text-navy"
+                        >
+                          <Wrench
+                            size={11}
+                            className={t.phase === 'running' ? 'animate-spin text-accent' : 'text-success'}
+                          />
+                          <span>{t.label}</span>
+                          {t.durationMs != null && (
+                            <span className="tabular-nums text-text-faint">{t.durationMs}ms</span>
+                          )}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  {streamedDraft ? (
+                    <div className="mt-2.5">
+                      <AiMarkdown content={streamedDraft} streaming />
+                    </div>
+                  ) : (
+                    <div className="mt-2.5 space-y-1.5">
+                      <div className="h-3 w-11/12 animate-pulse rounded bg-border-muted" />
+                      <div className="h-3 w-3/4 animate-pulse rounded bg-border-muted" />
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
 
           {askError && (
             <p role="alert" className="mt-3 rounded-md border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger">
@@ -648,78 +1120,53 @@ const AiAdvisoryPanel = forwardRef(function AiAdvisoryPanel(
             </p>
           )}
 
-          {askLoading && (
-            <div className="mt-4 space-y-2 border-t border-border-muted pt-4 text-xs text-text-faint">
-              <p className="font-medium text-navy">Checking RA 12009 provisions and live data…</p>
-              <div className="h-3 w-11/12 animate-pulse rounded bg-border-muted" />
-              <div className="h-3 w-4/5 animate-pulse rounded bg-border-muted" />
-            </div>
-          )}
-
-          {latestReply && !askLoading && (
-            <div aria-live="polite" className="mt-4 border-t border-border-muted pt-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="flex items-center gap-1.5 text-xs font-semibold text-navy">
-                  {latestReply.refused ? (
-                    <>
-                      <AlertTriangle size={14} className="text-warning" />
-                      Compliance Safeguard
-                    </>
-                  ) : latestReply.grounded ? (
-                    <>
-                      <ShieldCheck size={14} className="text-success" />
-                      {latestReply.dataAware ? 'Grounded in IRR + Live Data' : 'Grounded in IRR'}
-                    </>
-                  ) : (
-                    <>
-                      <Info size={14} className="text-warning" />
-                      Verify Official IRR
-                    </>
-                  )}
-                </span>
-                <span className="tabular-nums text-[11px] text-text-faint">
-                  {latestReply.cached ? 'Cached' : `${latestReply.latencyMs} ms`}
-                </span>
-              </div>
-
-              {latestReply.question && (
-                <p className="mt-2 text-xs font-medium text-text-faint">Q: {latestReply.question}</p>
+          {/* Prompt Composer */}
+          <form onSubmit={handleAskSubmit} className="mt-3.5 space-y-2 border-t border-border-muted pt-3">
+            <label htmlFor="dss-policy-question" className="sr-only">
+              Ask a municipal procurement or budget compliance question
+            </label>
+            <textarea
+              ref={inputRef}
+              id="dss-policy-question"
+              rows={2}
+              maxLength={800}
+              value={question}
+              onChange={(e) => setQuestion(e.target.value)}
+              onKeyDown={handleKeyDown}
+              placeholder="Ask a follow-up, policy check, or What-If division shift simulation…"
+              className="w-full rounded-md border border-border-strong bg-surface px-3 py-2 text-[13px] text-navy placeholder:text-text-faint focus:border-accent focus:ring-2 focus:ring-accent/15 focus:outline-none"
+            />
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] text-text-faint">
+                Enter to send · Shift+Enter for new line
+              </span>
+              {streaming ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  icon={Square}
+                  onClick={() => {
+                    askAbortRef.current?.abort()
+                    setStreaming(false)
+                    setStreamStatus('')
+                  }}
+                >
+                  Stop
+                </Button>
+              ) : (
+                <Button
+                  type="submit"
+                  size="sm"
+                  variant="primary"
+                  icon={Send}
+                  disabled={question.trim().length < 5}
+                >
+                  Send
+                </Button>
               )}
-
-              <p className="mt-2 max-w-[65ch] text-[13.5px] leading-relaxed text-navy">
-                {latestReply.answer}
-              </p>
-
-              {latestReply.practicalChecklist?.length > 0 && (
-                <ul className="mt-3 space-y-1.5 border-t border-border-muted pt-2.5">
-                  {latestReply.practicalChecklist.map((step, i) => (
-                    <li key={i} className="flex items-start gap-2 text-xs text-text-secondary">
-                      <CheckCircle2 size={13} className="mt-0.5 shrink-0 text-success" />
-                      <span>{step}</span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-
-              <CitationList citations={latestReply.citations} />
             </div>
-          )}
-
-          {earlierReplies.length > 0 && (
-            <details className="mt-4 border-t border-border-muted pt-3 text-xs">
-              <summary className="cursor-pointer font-medium text-text-secondary hover:text-navy">
-                Earlier questions ({earlierReplies.length})
-              </summary>
-              <div className="mt-2.5 divide-y divide-border-muted">
-                {earlierReplies.map((item, idx) => (
-                  <div key={`${item.answeredAt ?? idx}-${idx}`} className="py-2.5 first:pt-1">
-                    <p className="font-medium text-navy">Q: {item.question}</p>
-                    <p className="mt-1 text-text-secondary">{item.answer}</p>
-                  </div>
-                ))}
-              </div>
-            </details>
-          )}
+          </form>
         </Card>
       </div>
     </div>

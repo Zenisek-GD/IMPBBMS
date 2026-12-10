@@ -7,8 +7,15 @@ import {
   DIRECT_ACQUISITION_CEILING,
   MANDATORY_PREBID_CONFERENCE_FLOOR,
 } from "./procurementThresholds.js";
-import { sumMoney } from "./financialCalculations.js";
+import { sumMoney, difference } from "./financialCalculations.js";
 import { liquidatedDamagesFor } from "./deductions.js";
+import {
+  DEFAULT_MARKET_SCOPING_POLICY,
+  parseMarketScopingPolicy,
+  isStudyExpired,
+  selectPrimaryStudyForAppEntry,
+} from "./marketScopingPolicy.js";
+import { GPPB_MATRIX_PARAMETERS } from "./marketScopingService.js";
 
 // ── DETERMINISTIC PROCUREMENT & REVERSION RISK ENGINE ────────────────────────
 // Pure, repeatable server-side forensics over live municipal records.
@@ -503,6 +510,102 @@ export const detectReversionFeasibilityRisks = ({
 };
 
 // ── 2. Smart Procurement Splitting Detection (SVP Clustering + Item Similarity) ─
+const buildSplittingFinding = ({
+  cluster,
+  id,
+  scope = "unit",
+  departmentId,
+  departmentCode,
+  departmentName,
+  parentDepartmentId = null,
+  divisionIds = null,
+  unitLabels = [],
+  svpCeiling,
+  windowDays,
+}) => {
+  const combinedAmount = sumMoney(cluster, (row) => num(row.totalAmount));
+  const prNumbers = cluster.map((row) => row.prNumber).filter(Boolean);
+
+  // Analyze item / APP-line / category similarity so auditors can tell
+  // true same-item splitting apart from unrelated sub-ceiling PRs.
+  const appIds = cluster.map((row) => row.appEntryId).filter(Boolean);
+  const sameAppEntry = appIds.length >= 2 && new Set(appIds).size < appIds.length;
+  const categories = [
+    ...new Set(
+      cluster
+        .map((row) => String(row.appEntry?.category ?? "").toLowerCase().trim())
+        .filter(Boolean)
+    ),
+  ];
+
+  const tokenSets = cluster.map((row) => {
+    const lineText = (row.lineItems ?? []).map((li) => li.description).join(" ");
+    return extractItemTokens(`${row.purpose ?? ""} ${row.appEntry?.projectTitle ?? ""} ${lineText}`);
+  });
+  const hasItemMetadata = tokenSets.some((s) => s.size > 0) || categories.length > 0 || appIds.length > 0;
+
+  const tokenDocFreq = new Map();
+  for (const set of tokenSets) {
+    for (const tok of set) {
+      tokenDocFreq.set(tok, (tokenDocFreq.get(tok) ?? 0) + 1);
+    }
+  }
+  const sharedItemTerms = [...tokenDocFreq.entries()]
+    .filter(([, count]) => count >= 2)
+    .map(([tok]) => tok)
+    .slice(0, 5);
+
+  const similarItems = sameAppEntry || sharedItemTerms.length > 0;
+  const mixedCategories = categories.length > 1 && !similarItems;
+
+  let similarityConfidence = "standard";
+  let severity = combinedAmount >= svpCeiling * 1.5 ? "high" : "medium";
+  if (hasItemMetadata) {
+    if (similarItems) {
+      similarityConfidence = "high";
+      severity = combinedAmount >= svpCeiling * 1.25 || sameAppEntry ? "high" : "medium";
+    } else if (mixedCategories) {
+      similarityConfidence = "advisory";
+      severity = combinedAmount >= svpCeiling * 1.5 ? "medium" : "low";
+    }
+  }
+
+  const contextClause = sameAppEntry
+    ? " Multiple PRs draw from the same APP line."
+    : sharedItemTerms.length > 0
+      ? ` Overlapping item terms detected (${sharedItemTerms.join(", ")}).`
+      : mixedCategories
+        ? " Items span distinct procurement categories—advisory check only."
+        : "";
+
+  const summary =
+    scope === "crossDivision"
+      ? `Cross-division advisory: ${divisionIds?.length ?? 2} units under ${departmentName}${unitLabels.length ? ` (${unitLabels.join(", ")})` : ""} filed ${cluster.length} sub-ceiling requisitions (${prNumbers.join(", ")}) totaling ₱${combinedAmount.toLocaleString("en-PH")} within ${windowDays} days—exceeding the ₱${svpCeiling.toLocaleString("en-PH")} municipal SVP ceiling.${contextClause} Review for potential cross-division contract splitting.`
+      : `${departmentName} filed ${cluster.length} sub-ceiling requisitions (${prNumbers.join(", ")}) totaling ₱${combinedAmount.toLocaleString("en-PH")} within ${windowDays} days—exceeding the ₱${svpCeiling.toLocaleString("en-PH")} municipal SVP ceiling.${contextClause} Review for possible contract splitting.`;
+
+  return {
+    id,
+    type: "potentialSplitting",
+    scope,
+    severity,
+    similarityConfidence,
+    sameAppEntry,
+    sharedItemTerms,
+    departmentId,
+    departmentCode,
+    departmentName,
+    ...(parentDepartmentId != null ? { parentDepartmentId } : {}),
+    ...(divisionIds ? { divisionIds, divisionCount: divisionIds.length } : {}),
+    prCount: cluster.length,
+    prNumbers,
+    combinedAmount,
+    svpCeiling,
+    windowDays,
+    ruleRef: "RA 12009 IRR Sec. 22 & Sec. 34.2",
+    summary,
+  };
+};
+
 export const detectProcurementSplittingRisks = ({
   prs = [],
   lgu = {},
@@ -526,10 +629,16 @@ export const detectProcurementSplittingRisks = ({
     });
 
   const byDept = new Map();
+  const byParentRoot = new Map();
   for (const pr of eligible) {
     const deptId = Number(pr.departmentId ?? pr.department?.id);
     if (!byDept.has(deptId)) byDept.set(deptId, []);
     byDept.get(deptId).push(pr);
+
+    const parentId = pr.department?.parentDepartmentId ?? null;
+    const rootId = parentId != null ? Number(parentId) : deptId;
+    if (!byParentRoot.has(rootId)) byParentRoot.set(rootId, []);
+    byParentRoot.get(rootId).push(pr);
   }
 
   const findings = [];
@@ -554,81 +663,74 @@ export const detectProcurementSplittingRisks = ({
       const combinedAmount = sumMoney(cluster, (row) => num(row.totalAmount));
       if (cluster.length >= 2 && combinedAmount > svpCeiling) {
         const dept = cluster[0].department ?? {};
-        const departmentCode = dept.code ?? `DEPT-${departmentId}`;
-        const departmentName = dept.name ?? `Department #${departmentId}`;
         const prNumbers = cluster.map((row) => row.prNumber).filter(Boolean);
-
-        // Analyze item / APP-line / category similarity so auditors can tell
-        // true same-item splitting apart from unrelated sub-ceiling PRs.
-        const appIds = cluster.map((row) => row.appEntryId).filter(Boolean);
-        const sameAppEntry = appIds.length >= 2 && new Set(appIds).size < appIds.length;
-        const categories = [
-          ...new Set(
-            cluster
-              .map((row) => String(row.appEntry?.category ?? "").toLowerCase().trim())
-              .filter(Boolean)
-          ),
-        ];
-
-        const tokenSets = cluster.map((row) => {
-          const lineText = (row.lineItems ?? []).map((li) => li.description).join(" ");
-          return extractItemTokens(`${row.purpose ?? ""} ${row.appEntry?.projectTitle ?? ""} ${lineText}`);
-        });
-        const hasItemMetadata = tokenSets.some((s) => s.size > 0) || categories.length > 0 || appIds.length > 0;
-
-        const tokenDocFreq = new Map();
-        for (const set of tokenSets) {
-          for (const tok of set) {
-            tokenDocFreq.set(tok, (tokenDocFreq.get(tok) ?? 0) + 1);
-          }
-        }
-        const sharedItemTerms = [...tokenDocFreq.entries()]
-          .filter(([, count]) => count >= 2)
-          .map(([tok]) => tok)
-          .slice(0, 5);
-
-        const similarItems = sameAppEntry || sharedItemTerms.length > 0;
-        const mixedCategories = categories.length > 1 && !similarItems;
-
-        let similarityConfidence = "standard";
-        let severity = combinedAmount >= svpCeiling * 1.5 ? "high" : "medium";
-        if (hasItemMetadata) {
-          if (similarItems) {
-            similarityConfidence = "high";
-            severity = combinedAmount >= svpCeiling * 1.25 || sameAppEntry ? "high" : "medium";
-          } else if (mixedCategories) {
-            similarityConfidence = "advisory";
-            severity = combinedAmount >= svpCeiling * 1.5 ? "medium" : "low";
-          }
-        }
-
-        const contextClause = sameAppEntry
-          ? " Multiple PRs draw from the same APP line."
-          : sharedItemTerms.length > 0
-            ? ` Overlapping item terms detected (${sharedItemTerms.join(", ")}).`
-            : mixedCategories
-              ? " Items span distinct procurement categories—advisory check only."
-              : "";
-
-        findings.push({
-          id: `splitting:dept:${departmentId}:${prNumbers[0] ?? cursor}`,
-          type: "potentialSplitting",
-          severity,
-          similarityConfidence,
-          sameAppEntry,
-          sharedItemTerms,
-          departmentId,
-          departmentCode,
-          departmentName,
-          prCount: cluster.length,
-          prNumbers,
-          combinedAmount,
-          svpCeiling,
-          windowDays,
-          ruleRef: "RA 12009 IRR Sec. 22 & Sec. 34.2",
-          summary: `${departmentName} filed ${cluster.length} sub-ceiling requisitions (${prNumbers.join(", ")}) totaling ₱${combinedAmount.toLocaleString("en-PH")} within ${windowDays} days—exceeding the ₱${svpCeiling.toLocaleString("en-PH")} municipal SVP ceiling.${contextClause} Review for possible contract splitting.`,
-        });
+        findings.push(
+          buildSplittingFinding({
+            cluster,
+            id: `splitting:dept:${departmentId}:${prNumbers[0] ?? cursor}`,
+            scope: "unit",
+            departmentId,
+            departmentCode: dept.code ?? `DEPT-${departmentId}`,
+            departmentName: dept.name ?? `Department #${departmentId}`,
+            svpCeiling,
+            windowDays,
+          })
+        );
         cursor = end; // Non-overlapping maximal cluster
+      } else {
+        cursor += 1;
+      }
+    }
+  }
+
+  for (const [rootId, list] of byParentRoot) {
+    const distinctUnitsInRoot = new Set(list.map((p) => Number(p.departmentId ?? p.department?.id)));
+    if (distinctUnitsInRoot.size < 2) continue;
+
+    const sorted = list
+      .map((pr) => ({
+        pr,
+        ts: toTimestamp(pr.submittedAt ?? pr.createdAt) ?? 0,
+      }))
+      .sort((a, b) => a.ts - b.ts || (num(a.pr.id) - num(b.pr.id)));
+
+    let cursor = 0;
+    while (cursor < sorted.length) {
+      const startTs = sorted[cursor].ts;
+      const cluster = [sorted[cursor].pr];
+      let end = cursor + 1;
+      while (end < sorted.length && sorted[end].ts - startTs <= windowMs) {
+        cluster.push(sorted[end].pr);
+        end += 1;
+      }
+
+      const distinctClusterUnits = [...new Set(cluster.map((p) => Number(p.departmentId ?? p.department?.id)))];
+      const combinedAmount = sumMoney(cluster, (row) => num(row.totalAmount));
+      if (cluster.length >= 2 && distinctClusterUnits.length >= 2 && combinedAmount > svpCeiling) {
+        const parentRef =
+          cluster.find((p) => Number(p.department?.id) === rootId)?.department ??
+          cluster.find((p) => p.department?.parentDepartment)?.department?.parentDepartment ??
+          {};
+        const unitLabels = [
+          ...new Set(cluster.map((p) => p.department?.code ?? p.department?.name).filter(Boolean)),
+        ];
+        const prNumbers = cluster.map((row) => row.prNumber).filter(Boolean);
+        findings.push(
+          buildSplittingFinding({
+            cluster,
+            id: `splitting:parent:${rootId}:${prNumbers[0] ?? cursor}`,
+            scope: "crossDivision",
+            departmentId: rootId,
+            departmentCode: parentRef.code ?? `DEPT-${rootId}`,
+            departmentName: parentRef.name ?? `Department #${rootId}`,
+            parentDepartmentId: rootId,
+            divisionIds: distinctClusterUnits,
+            unitLabels,
+            svpCeiling,
+            windowDays,
+          })
+        );
+        cursor = end;
       } else {
         cursor += 1;
       }
@@ -895,6 +997,451 @@ export const detectOperationalRisks = ({
   });
 };
 
+// ── 5. Market Scoping Compliance & Pre-Procurement Risks (RA 12009 Sec. 10) ──
+const ACTIVE_MS_ASSESSMENT_STATUSES = new Set([
+  "submittedForVerification",
+  "verified",
+  "completed",
+]);
+
+const parseDateOnlyMs = (value) => {
+  if (!value) return null;
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(value).trim());
+  if (!match) return null;
+  const [, y, m, d] = match.map(Number);
+  const ms = Date.UTC(y, m - 1, d);
+  const dt = new Date(ms);
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) return null;
+  return ms;
+};
+
+/**
+ * Evaluates deterministic market-scoping risk indicators for a single study.
+ * Used both by the Market Scoping module (system risk syncing) and by DSS.
+ */
+export const evaluateStudyRiskIndicators = ({
+  study,
+  items = null,
+  methods = null,
+  suppliers = null,
+  observations = null,
+  assessment = null,
+  evidenceLinks = null,
+  lgu = {},
+  policy = DEFAULT_MARKET_SCOPING_POLICY,
+  fiscalYear = null,
+  now = new Date(),
+}) => {
+  if (!study) return [];
+  const p = plain(study);
+  if (p.isLatestRevision === false || p.status === "archived") return [];
+
+  const effPolicy = parseMarketScopingPolicy(policy);
+  const thresholds = resolveLguThresholds(lgu);
+  const timeline = fiscalYearTimeline(fiscalYear ?? p.fiscalYear ?? null, now);
+  const daysToYearEnd = timeline.daysToYearEnd;
+
+  const studyItems = (items ?? p.items ?? []).map(plain);
+  const studyMethods = (methods ?? p.methods ?? []).map(plain);
+  const studySuppliers = (suppliers ?? p.suppliers ?? []).map(plain);
+  const studyObs = (observations ?? p.observations ?? []).map(plain);
+  const studyAssessment = assessment ? plain(assessment) : p.assessment ? plain(p.assessment) : null;
+  const hasEvidenceArray = Array.isArray(evidenceLinks) || Array.isArray(p.evidenceLinks) || typeof p.evidenceCount === "number";
+  const evidenceCount = Array.isArray(evidenceLinks)
+    ? evidenceLinks.length
+    : Array.isArray(p.evidenceLinks)
+      ? p.evidenceLinks.length
+      : typeof p.evidenceCount === "number"
+        ? p.evidenceCount
+        : null;
+
+  const isSubmittedOrLater = ACTIVE_MS_ASSESSMENT_STATUSES.has(p.status);
+  const deptCode = p.department?.code ?? p.departmentCode ?? "UNASSIGNED";
+  const deptName = p.department?.name ?? p.departmentName ?? "Unassigned Office";
+  const ref = p.referenceNo ?? `MS-#${p.id ?? "new"}`;
+  const abc = num(p.proposedAbc);
+  const median = p.medianTotalPrice != null ? num(p.medianTotalPrice) : null;
+  const variationPct = p.priceVariationPct != null ? num(p.priceVariationPct) : null;
+
+  const activeObs = studyObs.filter((o) => !o.excludedFromAnalysis && o.isComparable !== false);
+  const comparableCount =
+    studyObs.length > 0 ? activeObs.length : Number(p.comparableObservationCount ?? 0);
+
+  const capableCount =
+    studySuppliers.length > 0
+      ? studySuppliers.filter((s) => s.researchStage === "preliminarilyCapable").length
+      : Number(p.suppliersCapableCount ?? 0);
+  const identifiedCount =
+    studySuppliers.length > 0
+      ? studySuppliers.length
+      : Number(p.suppliersIdentifiedCount ?? 0);
+
+  const findings = [];
+  const pushFinding = (type, severity, title, details) => {
+    findings.push({
+      id: `ms:${type}:${p.id ?? ref}`,
+      type,
+      riskCode: type,
+      severity,
+      marketScopingId: p.id ?? null,
+      appEntryId: p.appEntryId ?? null,
+      referenceNo: ref,
+      departmentCode: deptCode,
+      departmentName: deptName,
+      title,
+      projectTitle: p.projectName || p.title,
+      abc,
+      medianTotalPrice: median,
+      comparableObservationCount: comparableCount,
+      suppliersCapableCount: capableCount,
+      ruleRef: details.ruleRef ?? "RA 12009 Sec. 10 & IRR Sec. 10.4",
+      triggeringCondition: details.triggeringCondition ?? "",
+      evidenceSummary: details.evidenceSummary ?? "",
+      explanation: details.summary,
+      suggestedAction: details.suggestedAction ?? "",
+      summary: details.summary,
+      ...(details.extra ?? {}),
+    });
+  };
+
+  // Rule 2: abcAboveMarketMedian
+  if (abc > 0 && median !== null && median > 0) {
+    const diff = difference(abc, median);
+    const diffPct = Number(((diff / median) * 100).toFixed(2));
+    if (diffPct > effPolicy.abcVarianceWarningPct) {
+      pushFinding(
+        "abcAboveMarketMedian",
+        diffPct > 25 ? "high" : "medium",
+        "Proposed ABC Exceeds Market Median",
+        {
+          triggeringCondition: `Proposed ABC exceeds normalized market median by ${diffPct}% (threshold: ${effPolicy.abcVarianceWarningPct}%).`,
+          evidenceSummary: `Proposed ABC ₱${abc.toLocaleString("en-PH")} vs. Market Median ₱${median.toLocaleString("en-PH")} (${comparableCount} comparable observation(s)).`,
+          summary: `${ref} (${p.title}) sets a proposed ABC of ₱${abc.toLocaleString("en-PH")}, which is ${diffPct}% above the comparable market median of ₱${median.toLocaleString("en-PH")} (exceeding the ${effPolicy.abcVarianceWarningPct}% threshold).`,
+          suggestedAction:
+            "Review cost build-up, adjust proposed ABC toward prevailing market median, or record detailed technical/location justification.",
+          extra: { abcMedianDiff: diff, abcMedianDiffPct: diffPct },
+        }
+      );
+    }
+  }
+
+  // Rule 3: singleSourceMarketRisk
+  const hasSupplierCheck = isSubmittedOrLater || identifiedCount > 0 || capableCount > 0;
+  if (hasSupplierCheck && capableCount <= 1 && (identifiedCount <= 1 || isSubmittedOrLater)) {
+    const severity = abc > thresholds.svpCeiling ? "high" : "medium";
+    pushFinding(
+      "singleSourceMarketRisk",
+      severity,
+      "Single-Source / Thin Supplier Market",
+      {
+        triggeringCondition: `Preliminarily capable suppliers = ${capableCount}, identified = ${identifiedCount}.`,
+        evidenceSummary: `Supplier funnel recorded ${identifiedCount} identified and ${capableCount} preliminarily capable market participant(s).`,
+        summary: `${ref} (${p.title}) found ${capableCount} preliminarily capable supplier(s) (${identifiedCount} identified). Review specifications for brand-locking and expand market outreach prior to bidding.`,
+        suggestedAction:
+          "Broaden technical specifications, check regional/national market sources, or document statutory basis if exclusive source applies.",
+        ruleRef: "RA 12009 Sec. 10 & Competition Review",
+      }
+    );
+  }
+
+  // Rule 4: insufficientObservations (Advisory — NEVER a universal 3-quotation bar)
+  if (isSubmittedOrLater && comparableCount < effPolicy.minRecommendedObservations) {
+    const hasDocumentedLimitations = Boolean(
+      (p.supplyLimitations && String(p.supplyLimitations).trim()) ||
+        (p.marketObservations && String(p.marketObservations).trim()) ||
+        (studyAssessment?.observedFactsSummary && String(studyAssessment.observedFactsSummary).trim()) ||
+        studyMethods.some((m) => m.limitationsNote && String(m.limitationsNote).trim())
+    );
+    const severity =
+      comparableCount === 0 && !hasDocumentedLimitations
+        ? "high"
+        : comparableCount === 0
+          ? "medium"
+          : "low";
+    pushFinding(
+      "insufficientObservations",
+      severity,
+      "Limited Comparable Price Observations",
+      {
+        triggeringCondition: `Comparable price observations (${comparableCount}) below advisory benchmark (${effPolicy.minRecommendedObservations}).`,
+        evidenceSummary: `${comparableCount} comparable observation(s); limitations documented: ${hasDocumentedLimitations ? "yes" : "no"}.`,
+        summary: `${ref} (${p.title}) relies on ${comparableCount} comparable price observation(s) (advisory benchmark: ${effPolicy.minRecommendedObservations}).${hasDocumentedLimitations ? " Market limitations are documented for BAC proportionality review." : " Document market constraints or gather additional comparable references."}`,
+        suggestedAction:
+          "Record additional comparable quotations/catalog references if available, or confirm documented proportionality rationale.",
+      }
+    );
+  }
+
+  // Rule 5: outdatedMarketData
+  const refDayMs = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  const expiredStudy = isStudyExpired(p, now);
+  let staleObsCount = 0;
+  let expiredQuoteCount = 0;
+  let historicalOnly = activeObs.length > 0 && activeObs.every((o) => o.sourceType === "historical");
+  for (const o of activeObs) {
+    const obsMs = parseDateOnlyMs(o.observedDate);
+    if (obsMs !== null && Math.floor((refDayMs - obsMs) / DAY_MS) > effPolicy.staleDataDays) {
+      staleObsCount += 1;
+    }
+    const valMs = parseDateOnlyMs(o.validityDate);
+    if (valMs !== null && valMs < refDayMs) {
+      expiredQuoteCount += 1;
+    }
+  }
+  if (expiredStudy || staleObsCount > 0 || expiredQuoteCount > 0 || historicalOnly) {
+    const reasons = [];
+    if (expiredStudy) reasons.push(`study validity expired on ${p.validUntil}`);
+    if (staleObsCount > 0) reasons.push(`${staleObsCount} observation(s) older than ${effPolicy.staleDataDays} days`);
+    if (expiredQuoteCount > 0) reasons.push(`${expiredQuoteCount} expired quotation(s)`);
+    if (historicalOnly) reasons.push("price basis relies solely on historical contracts");
+
+    pushFinding(
+      "outdatedMarketData",
+      expiredStudy ? "high" : "medium",
+      "Outdated or Expired Market Price Data",
+      {
+        triggeringCondition: reasons.join("; "),
+        evidenceSummary: `Checked ${activeObs.length} active observation(s) against ${effPolicy.staleDataDays}-day freshness threshold.`,
+        summary: `${ref} (${p.title}) relies on dated market data (${reasons.join("; ")}). Refresh price benchmarks before finalizing ABC or posting solicitation.`,
+        suggestedAction: "Obtain current market quotations/catalog benchmarks or create an updated study revision.",
+      }
+    );
+  }
+
+  // Rule 6: missingSupportingEvidence
+  if (isSubmittedOrLater && hasEvidenceArray && evidenceCount === 0) {
+    pushFinding(
+      "missingSupportingEvidence",
+      ["verified", "completed"].includes(p.status) ? "high" : "medium",
+      "Missing Supporting Evidence Attachments",
+      {
+        triggeringCondition: `Study status is "${p.status}" with 0 attached supporting documents.`,
+        evidenceSummary: "0 supporting PDF/image evidence files linked.",
+        summary: `${ref} (${p.title}) is "${p.status}" with no uploaded supporting evidence (quotations, brochures, RFI responses, or PhilGEPS screenshots).`,
+        suggestedAction: "Upload scanned canvass sheets, RFI replies, or published price screenshots (PDF/PNG/JPEG) to substantiate COA audit trail.",
+      }
+    );
+  }
+
+  // Rule 7: incompleteTechnicalFeasibility
+  if (isSubmittedOrLater || studyAssessment) {
+    const missingMatrix = studyAssessment
+      ? GPPB_MATRIX_PARAMETERS.filter((param) => !["yes", "no", "na"].includes(studyAssessment[param.statusField]))
+      : GPPB_MATRIX_PARAMETERS;
+    const adverseFeasibility =
+      studyAssessment &&
+      (studyAssessment.specsFeasible === false ||
+        studyAssessment.isMarketAvailable === false ||
+        studyAssessment.abcSupportedByEvidence === false);
+
+    if ((isSubmittedOrLater && (!studyAssessment || missingMatrix.length > 0)) || adverseFeasibility) {
+      const severity =
+        studyAssessment?.specsFeasible === false || studyAssessment?.isMarketAvailable === false
+          ? "high"
+          : "medium";
+      const issueDetail = !studyAssessment
+        ? "no technical feasibility assessment recorded"
+        : missingMatrix.length > 0
+          ? `${missingMatrix.length} GPPB Sec. 10.4 matrix parameter(s) unanswered`
+          : "officer assessment flagged unfeasible specifications, unavailable market, or unsupported ABC";
+      pushFinding(
+        "incompleteTechnicalFeasibility",
+        severity,
+        "Technical Feasibility / Sec. 10.4 Gap",
+        {
+          triggeringCondition: issueDetail,
+          evidenceSummary: `Unanswered GPPB parameters: ${missingMatrix.length}; adverse conclusion flag: ${Boolean(adverseFeasibility)}.`,
+          summary: `${ref} (${p.title}) has a technical feasibility concern (${issueDetail}). Resolve specification or market-availability issues before PPMP/APP lock.`,
+          suggestedAction: "Complete all six GPPB IRR Sec. 10.4 parameters and revise specifications or budget assumptions accordingly.",
+        }
+      );
+    }
+  }
+
+  // Rule 8: longDeliveryLeadTime
+  const leadDaysValues = [
+    ...studyObs.map((o) => Number(o.deliveryLeadDays)).filter((d) => Number.isFinite(d) && d > 0),
+    ...studyItems.map((i) => Number(i.expectedLeadTimeDays)).filter((d) => Number.isFinite(d) && d > 0),
+  ];
+  const maxLeadDays = leadDaysValues.length ? Math.max(...leadDaysValues) : 0;
+  const flaggedDelivery =
+    maxLeadDays > effPolicy.longLeadTimeDays ||
+    Boolean(studyAssessment?.excessiveDeliveryPeriod) ||
+    studyAssessment?.deliveryLeadTimeStatus === "no";
+  if (flaggedDelivery) {
+    const exceedsYearEnd = daysToYearEnd !== null && maxLeadDays > 0 && maxLeadDays > daysToYearEnd;
+    pushFinding(
+      "longDeliveryLeadTime",
+      exceedsYearEnd ? "high" : "medium",
+      "Extended Delivery Lead Time Risk",
+      {
+        triggeringCondition:
+          maxLeadDays > effPolicy.longLeadTimeDays
+            ? `Max observed/expected lead time (${maxLeadDays} days) exceeds ${effPolicy.longLeadTimeDays}-day threshold.`
+            : "Delivery lead time flagged as excessive or infeasible in technical assessment.",
+        evidenceSummary: `Max lead time: ${maxLeadDays || "flagged qualitatively"} days; days remaining in FY: ${daysToYearEnd ?? "N/A"}.`,
+        summary: `${ref} (${p.title}) indicates extended delivery lead time${maxLeadDays ? ` (up to ${maxLeadDays} calendar days)` : ""}${exceedsYearEnd ? `, exceeding the ${daysToYearEnd} day(s) remaining in the fiscal year` : ""}. Plan early procurement (EPA) or phased schedules.`,
+        suggestedAction:
+          "Initiate Early Procurement Activities (IRR Sec. 7.6), adjust PPMP target quarters, or verify supplier stock availability.",
+        extra: { maxLeadDays: maxLeadDays || null },
+      }
+    );
+  }
+
+  // Rule 9: limitedReplacementParts
+  if (
+    studyAssessment?.limitedSpareParts ||
+    studyAssessment?.requiresSpecializedInstallation ||
+    studyAssessment?.incompatibleEquipment
+  ) {
+    const factors = [
+      studyAssessment.limitedSpareParts && "limited replacement/spare parts",
+      studyAssessment.requiresSpecializedInstallation && "specialized installation required",
+      studyAssessment.incompatibleEquipment && "equipment compatibility concerns",
+    ].filter(Boolean);
+    pushFinding(
+      "limitedReplacementParts",
+      "medium",
+      "Lifecycle Support / Spare Parts Risk",
+      {
+        triggeringCondition: factors.join("; "),
+        evidenceSummary: `Technical feasibility flagged: ${factors.join(", ")}.`,
+        summary: `${ref} (${p.title}) identified lifecycle/after-sales risks (${factors.join(", ")}). Include warranty, installation, and parts availability clauses in technical specifications.`,
+        suggestedAction:
+          "Specify local service support, warranty terms, and spare-parts availability requirements in bidding documents.",
+      }
+    );
+  }
+
+  // Rule 10: highPriceVariation
+  if (variationPct !== null && variationPct > effPolicy.highVariationWarningPct) {
+    pushFinding(
+      "highPriceVariation",
+      variationPct > 60 ? "high" : "medium",
+      "High Market Price Dispersion",
+      {
+        triggeringCondition: `Comparable total price variation (${variationPct}%) exceeds ${effPolicy.highVariationWarningPct}% threshold.`,
+        evidenceSummary: `Min ₱${num(p.minTotalPrice).toLocaleString("en-PH")} to Max ₱${num(p.maxTotalPrice).toLocaleString("en-PH")} (${variationPct}% spread).`,
+        summary: `${ref} (${p.title}) shows wide price dispersion (${variationPct}% variation across comparable observations, threshold ${effPolicy.highVariationWarningPct}%). Verify specification comparability and outlier quotes.`,
+        suggestedAction:
+          "Verify whether observations cover identical specs, quantities, VAT, and delivery inclusions; mark non-comparable rows with documented reasons.",
+        extra: { priceVariationPct: variationPct },
+      }
+    );
+  }
+
+  // Rule 11: restrictiveSpecsRisk
+  if (
+    studyAssessment?.tooRestrictive ||
+    studyAssessment?.technicalCriteriaStatus === "no" ||
+    (studyAssessment?.unavailableLocally && capableCount <= 1)
+  ) {
+    const reasons = [
+      studyAssessment.tooRestrictive && "specifications flagged as overly restrictive",
+      studyAssessment.technicalCriteriaStatus === "no" && "GPPB technical criteria marked 'No'",
+      studyAssessment.unavailableLocally && capableCount <= 1 && "unavailable locally with <= 1 capable supplier",
+    ].filter(Boolean);
+    pushFinding(
+      "restrictiveSpecsRisk",
+      studyAssessment.tooRestrictive || studyAssessment.technicalCriteriaStatus === "no" ? "high" : "medium",
+      "Potentially Restrictive Specifications",
+      {
+        triggeringCondition: reasons.join("; "),
+        evidenceSummary: reasons.join("; "),
+        summary: `${ref} (${p.title}) exhibits restrictive specification indicators (${reasons.join("; ")}). Ensure technical requirements are generic, performance-based, and non-brand-specific under RA 12009.`,
+        suggestedAction:
+          "Revise technical specifications to neutral performance standards or accept equivalent models before publishing bidding documents.",
+        ruleRef: "RA 12009 Sec. 10 & IRR Sec. 10.4 (Non-Restrictive Specs)",
+      }
+    );
+  }
+
+  return findings;
+};
+
+export const detectMarketScopingRisks = ({
+  fiscalYear = null,
+  entries = [],
+  marketScopings = [],
+  lgu = {},
+  policy = DEFAULT_MARKET_SCOPING_POLICY,
+  now = new Date(),
+}) => {
+  const effPolicy = parseMarketScopingPolicy(policy);
+  const thresholds = resolveLguThresholds(lgu);
+  const plainEntries = (entries ?? []).map(plain);
+  const plainStudies = (marketScopings ?? []).map(plain).filter((s) => s && s.isLatestRevision !== false);
+
+  const studiesByAppEntry = new Map();
+  for (const s of plainStudies) {
+    if (s.appEntryId != null) {
+      const key = Number(s.appEntryId);
+      if (!studiesByAppEntry.has(key)) studiesByAppEntry.set(key, []);
+      studiesByAppEntry.get(key).push(s);
+    }
+  }
+
+  const findings = [];
+
+  // Rule 1: missingMarketScoping on active/approved APP lines above threshold or competitive bidding
+  for (const entry of plainEntries) {
+    if (["cancelled", "returned"].includes(entry.status)) continue;
+    const abc = num(entry.abc);
+    const requiresCheck =
+      abc >= effPolicy.mandatoryThresholdAbc || entry.procurementMode === "competitiveBidding";
+    if (!requiresCheck) continue;
+
+    const linked = studiesByAppEntry.get(Number(entry.id)) ?? [];
+    const primary = selectPrimaryStudyForAppEntry(linked);
+    const hasValidVerified =
+      primary && ["verified", "completed"].includes(primary.status) && !isStudyExpired(primary, now);
+
+    if (!hasValidVerified) {
+      const deptCode = entry.implementingUnit?.code ?? entry.implementingUnitCode ?? "UNASSIGNED";
+      const deptName = entry.implementingUnit?.name ?? entry.implementingUnitName ?? "Unassigned Office";
+      const reason = !primary
+        ? "has no linked Market Scoping study"
+        : isStudyExpired(primary, now)
+          ? `links to expired Market Scoping study ${primary.referenceNo} (valid until ${primary.validUntil})`
+          : `links to unverified Market Scoping study ${primary.referenceNo} (status: ${primary.status})`;
+
+      findings.push({
+        id: `ms:missingMarketScoping:app:${entry.id}`,
+        type: "missingMarketScoping",
+        riskCode: "missingMarketScoping",
+        severity: abc >= thresholds.svpCeiling || entry.procurementMode === "competitiveBidding" ? "high" : "medium",
+        appEntryId: entry.id,
+        marketScopingId: primary?.id ?? null,
+        referenceNo: primary?.referenceNo ?? `APP-#${entry.id}`,
+        departmentCode: deptCode,
+        departmentName: deptName,
+        title: entry.projectTitle,
+        abc,
+        ruleRef: "RA 12009 Sec. 10 & IRR Sec. 10.4",
+        summary: `APP entry "${entry.projectTitle}" (${deptCode}, ₱${abc.toLocaleString("en-PH")}) ${reason}. Conduct and complete BAC verification of Market Scoping to validate ABC and market feasibility.`,
+        suggestedAction: "Complete and submit a Market Scoping study for BAC verification and link it to this PPMP/APP line.",
+      });
+    }
+  }
+
+  // Rules 2–11 per latest-revision Market Scoping study
+  for (const study of plainStudies) {
+    const studyFindings = evaluateStudyRiskIndicators({
+      study,
+      lgu,
+      policy: effPolicy,
+      fiscalYear,
+      now,
+    });
+    findings.push(...studyFindings);
+  }
+
+  const rank = { high: 0, medium: 1, low: 2 };
+  return findings.sort(
+    (a, b) => (rank[a.severity] ?? 2) - (rank[b.severity] ?? 2) || num(b.abc) - num(a.abc)
+  );
+};
+
 // ── Combined Entry Point ─────────────────────────────────────────────────────
 export const computeDssRiskSignals = ({
   fiscalYear = null,
@@ -908,6 +1455,8 @@ export const computeDssRiskSignals = ({
   obligations = [],
   ledgerLines = [],
   protests = [],
+  marketScopings = null,
+  marketScopingPolicy = DEFAULT_MARKET_SCOPING_POLICY,
   lgu = {},
   now = new Date(),
 }) => {
@@ -929,8 +1478,24 @@ export const computeDssRiskSignals = ({
   const splittingRisks = detectProcurementSplittingRisks({ prs, lgu });
   const biddingRisks = detectPostOpeningBiddingRisks({ rfqs, bids, awards, bidCounts });
   const operationalRisks = detectOperationalRisks({ prs, rfqs, protests, contracts, now });
+  const marketScopingRisks = Array.isArray(marketScopings)
+    ? detectMarketScopingRisks({
+        fiscalYear,
+        entries,
+        marketScopings,
+        lgu,
+        policy: marketScopingPolicy,
+        now,
+      })
+    : [];
 
-  const all = [...reversionRisks, ...splittingRisks, ...biddingRisks, ...operationalRisks];
+  const all = [
+    ...reversionRisks,
+    ...splittingRisks,
+    ...biddingRisks,
+    ...operationalRisks,
+    ...marketScopingRisks,
+  ];
   const validAwardCount = awards.map(plain).filter((a) => ["issued", "accepted"].includes(a.status)).length;
   const openedRfqCount = rfqs.map(plain).filter((r) => POST_OPENING_RFQ_STATUSES.has(r.status)).length;
 
@@ -952,14 +1517,16 @@ export const computeDssRiskSignals = ({
       splittingPrSample: prs.length,
       postOpeningRfqSample: openedRfqCount,
       awardConcentrationReady: validAwardCount >= MIN_AWARDS_FOR_CONCENTRATION,
+      marketScopingSample: Array.isArray(marketScopings) ? marketScopings.length : 0,
       note:
         validAwardCount < MIN_AWARDS_FOR_CONCENTRATION
-          ? `Award concentration checks activate once at least ${MIN_AWARDS_FOR_CONCENTRATION} awards are issued (currently ${validAwardCount}). Reversion feasibility, unprogrammed-budget, splitting, and operational compliance checks run immediately on live records.`
+          ? `Award concentration checks activate once at least ${MIN_AWARDS_FOR_CONCENTRATION} awards are issued (currently ${validAwardCount}). Reversion feasibility, unprogrammed-budget, splitting, market scoping, and operational compliance checks run immediately on live records.`
           : null,
     },
     reversionRisks,
     splittingRisks,
     biddingRisks,
     operationalRisks,
+    marketScopingRisks,
   };
 };

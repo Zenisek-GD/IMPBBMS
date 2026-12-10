@@ -25,6 +25,11 @@ import { notifyByPermission, notifyUsers, NOTIFICATION_EVENTS } from "../service
 
 import { actorAudit, workflowError } from '../services/workflowSupport.js';
 import { lockBudget, lockProposal, returnBudgetForRevision, snapshot } from '../services/budgetRecordSupport.js';
+import {
+  getAccessibleDepartmentIds,
+  isDepartmentHeadFor,
+  resolveDepartmentAndParent,
+} from "../services/requisitionRecords.js";
 
 const num = (value) => (value === null || value === undefined ? 0 : Number(value));
 const peso = (value) => `₱${num(value).toLocaleString()}`;
@@ -36,7 +41,10 @@ const proposalIncludes = {
     {
       model: BudgetProposalLine,
       as: "lines",
-      include: [{ model: AipEntry, as: "aipEntry" }],
+      include: [
+        { model: AipEntry, as: "aipEntry" },
+        { model: Department, as: "division", attributes: ["id", "code", "name", "unitType", "parentDepartmentId"] },
+      ],
     },
     { model: ExecutiveBudget, as: "budget" },
   ],
@@ -56,6 +64,9 @@ const serializeLine = (line) => ({
   finalAmount: line.finalAmount === null ? null : num(line.finalAmount),
   remarks: line.remarks,
   aipEntryId: line.aipEntryId,
+  divisionId: line.divisionId ?? null,
+  divisionCode: line.division?.code ?? null,
+  divisionName: line.division?.name ?? null,
   isDevelopmentFund: Boolean(line.isDevelopmentFund),
   isLdrrmf: Boolean(line.isLdrrmf),
   aipEntryTitle: line.aipEntry?.title ?? null,
@@ -109,7 +120,7 @@ const previousAppropriationFor = async (departmentId, fiscalYear, transaction) =
   return total === null || total === undefined ? null : Number(total);
 };
 
-const computeLines = async (rawLines, { fiscalYear, transaction }) => {
+const computeLines = async (rawLines, { fiscalYear, parentDepartmentId, transaction }) => {
   if (!Array.isArray(rawLines) || rawLines.length === 0) {
     return { error: "A proposal needs at least one line." };
   }
@@ -127,6 +138,22 @@ const computeLines = async (rawLines, { fiscalYear, transaction }) => {
       return { error: `Unknown expense class on "${raw.title}".` };
     }
     if (raw.fund && !FUNDS.includes(raw.fund)) return { error: `Unknown fund on "${raw.title}".` };
+
+    let divisionId = null;
+    if (raw.divisionId != null && raw.divisionId !== "") {
+      const parsedDivId = Number(raw.divisionId);
+      if (!Number.isSafeInteger(parsedDivId) || parsedDivId <= 0) {
+        return { error: `Invalid division reference on "${raw.title}".` };
+      }
+      const division = await Department.findByPk(parsedDivId, { transaction });
+      if (!division || division.status !== "active") {
+        return { error: `The division cited by "${raw.title}" does not exist or is inactive.` };
+      }
+      if (division.unitType !== "division" || Number(division.parentDepartmentId) !== Number(parentDepartmentId)) {
+        return { error: `The division cited by "${raw.title}" does not belong to this parent department.` };
+      }
+      divisionId = division.id;
+    }
 
     let aipEntryId = null;
     if (raw.aipEntryId) {
@@ -161,6 +188,7 @@ const computeLines = async (rawLines, { fiscalYear, transaction }) => {
       proposedAmount: amount,
       remarks: raw.remarks?.trim() || null,
       aipEntryId,
+      divisionId,
     });
   }
 
@@ -191,7 +219,12 @@ export const listProposals = async (req, res) => {
   ].some((permission) => req.permissions.has(permission));
 
   if (!canSeeAll) {
-    where.departmentId = req.currentUser.departmentId ?? -1;
+    const accessible = await getAccessibleDepartmentIds(req);
+    const { parentId } = req.currentUser.departmentId
+      ? await resolveDepartmentAndParent(req.currentUser.departmentId)
+      : { parentId: null };
+    const allowedIds = [...new Set([...accessible, ...(parentId ? [parentId] : [])])];
+    where.departmentId = allowedIds.length ? { [Op.in]: allowedIds } : -1;
   }
 
   const proposals = await BudgetProposal.findAll({
@@ -203,9 +236,15 @@ export const listProposals = async (req, res) => {
   res.json(proposals.map(serialize));
 };
 
-const requireEditor = (req, proposal) => {
-  if (!req.permissions.has('budget.prepareExecutive') &&
-      (!req.permissions.has('budget.proposeBudget') || (proposal && proposal.departmentId !== req.currentUser.departmentId))) {
+const requireEditor = async (req, proposal, { transaction } = {}) => {
+  if (req.permissions.has('budget.prepareExecutive')) return;
+  if (!req.permissions.has('budget.proposeBudget')) {
+    throw workflowError("You may only prepare your own office's proposal.", 403);
+  }
+  if (!proposal) return;
+  const sameOffice = Number(proposal.departmentId) === Number(req.currentUser.departmentId);
+  const isHead = await isDepartmentHeadFor(req.currentUser, proposal.departmentId, { transaction });
+  if (!sameOffice && !isHead) {
     throw workflowError("You may only prepare your own office's proposal.", 403);
   }
 };
@@ -220,7 +259,7 @@ const auditProposal = (audit, req, proposal, actionType, beforeState, summary) =
 }));
 
 export const createProposal = async (req, res) => {
-  requireEditor(req);
+  await requireEditor(req);
   const created = await withAuditTransaction(async (transaction, audit) => {
     const budget = await lockBudget(Number(req.body.executiveBudgetId), transaction);
     requireEditable(budget);
@@ -229,10 +268,20 @@ export const createProposal = async (req, res) => {
     if (!departmentId) throw workflowError('An office is required for this proposal.', 400);
     const department = await Department.findByPk(departmentId, { transaction });
     if (!department) throw workflowError('That office does not exist.', 400);
+    if (department.unitType === 'division') {
+      throw workflowError(
+        'Divisions cannot open a separate budget proposal; submit division lines under the parent department proposal.',
+        400
+      );
+    }
     if (budget.proposals.some((p) => p.departmentId === departmentId)) {
       throw workflowError('This office already has a proposal for this budget. Edit the existing proposal.');
     }
-    const computed = await computeLines(req.body.lines, { fiscalYear: budget.fiscalYear, transaction });
+    const computed = await computeLines(req.body.lines, {
+      fiscalYear: budget.fiscalYear,
+      parentDepartmentId: departmentId,
+      transaction,
+    });
     if (computed.error) throw workflowError(computed.error, 400);
     if (computed.lines.some((line) => line.id != null)) throw workflowError('New proposal lines cannot supply existing IDs.', 400);
     const proposal = await BudgetProposal.create({
@@ -251,12 +300,16 @@ export const createProposal = async (req, res) => {
 export const updateProposal = async (req, res) => {
   const updated = await withAuditTransaction(async (transaction, audit) => {
     const { budget, proposal } = await lockProposal(req.params.id, transaction);
-    requireEditor(req, proposal);
+    await requireEditor(req, proposal, { transaction });
     requireEditable(budget, proposal);
     const before = snapshot(proposal);
     let computed;
     if (req.body.lines !== undefined) {
-      computed = await computeLines(req.body.lines, { fiscalYear: budget.fiscalYear, transaction });
+      computed = await computeLines(req.body.lines, {
+        fiscalYear: budget.fiscalYear,
+        parentDepartmentId: proposal.departmentId,
+        transaction,
+      });
       if (computed.error) throw workflowError(computed.error, 400);
       const existing = new Map(proposal.lines.map((line) => [line.id, line]));
       const seen = new Set();
@@ -292,7 +345,7 @@ export const updateProposal = async (req, res) => {
 export const submitProposal = async (req, res) => {
   const submitted = await withAuditTransaction(async (transaction, audit) => {
     const { budget, proposal } = await lockProposal(req.params.id, transaction);
-    requireEditor(req, proposal);
+    await requireEditor(req, proposal, { transaction });
     requireEditable(budget, proposal);
     if (!proposal.lines.length) throw workflowError('An empty proposal cannot be submitted.');
     const pct = budget.ceilingGrowthPct;

@@ -6,6 +6,7 @@ export const RECORD_PAGE_PERMISSIONS = {
   '/budget/controls': ['budget.view'],
   '/budget/appropriations': ['budget.view'],
   '/budget/unexpended': ['budget.view'],
+  '/market-scoping': ['marketScoping.view'],
   '/app-entries': ['app.view', 'app.viewPublished'],
   '/purchase-requisitions': ['pr.view'],
   '/invoices': ['payment.view', 'delivery.submitInvoice'],

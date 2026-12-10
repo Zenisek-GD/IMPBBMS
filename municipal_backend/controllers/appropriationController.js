@@ -15,7 +15,12 @@ import { buildLedger, availableFor, programmedFor, allocationBalanceFor } from "
 import { fiscalYearFilter } from "../services/financialCalculations.js";
 import { withAuditTransaction } from "../services/auditLog.js";
 import { actorAudit, workflowError } from "../services/workflowSupport.js";
-import { activeDepartment, recordState, lockAppropriationYear } from "../services/requisitionRecords.js";
+import { activeDepartment, lockAppropriationYear, recordState } from "../services/requisitionRecords.js";
+import {
+  computeAppropriationUnitPool,
+  upsertDivisionAllocations,
+} from "../services/divisionAllocations.js";
+import { DivisionAllocation } from "../models/divisionAllocationModel.js";
 
 // The appropriation register: the ordinance lines the LGU may actually spend
 // against. Recorded by the Budget Officer from the enacted Appropriation
@@ -41,6 +46,9 @@ const serialize = (appropriation, balances) => ({
   departmentId: appropriation.departmentId,
   departmentCode: appropriation.office?.code ?? null,
   departmentName: appropriation.office?.name ?? null,
+  departmentHeadUserId: appropriation.office?.headUserId ?? null,
+  executiveBudgetId: appropriation.executiveBudgetId ?? null,
+  budgetProposalLineId: appropriation.budgetProposalLineId ?? null,
   recordedByName: appropriation.recordedBy?.name ?? null,
   ...(balances ?? {}),
 });
@@ -68,6 +76,9 @@ export const listAppropriations = async (req, res) => {
   if (selectedYear !== null) where.fiscalYear = selectedYear;
   if (fund && FUNDS.includes(fund)) where.fund = fund;
   if (Number.isFinite(Number(departmentId))) where.departmentId = Number(departmentId);
+  if (req.query.budgetProposalLineId && Number.isInteger(Number(req.query.budgetProposalLineId))) {
+    where.budgetProposalLineId = Number(req.query.budgetProposalLineId);
+  }
   if (status) where.status = status;
   // The APP form only wants lines it can actually charge against.
   if (chargeable === "true") where.status = "enacted";
@@ -82,10 +93,11 @@ export const listAppropriations = async (req, res) => {
   // "how much is left" from a separate endpoint and risk disagreeing.
   const serialized = [];
   for (const row of rows) {
-    const [available, programmed, allocated] = await Promise.all([
+    const [available, programmed, allocated, pool] = await Promise.all([
       availableFor(row.id),
       programmedFor(row.id),
       allocationBalanceFor(row.id),
+      computeAppropriationUnitPool(row.id),
     ]);
     serialized.push(
       serialize(row, {
@@ -96,6 +108,11 @@ export const listAppropriations = async (req, res) => {
         available: available?.available ?? 0,
         programmed: programmed?.programmed ?? 0,
         unprogrammed: programmed?.unprogrammed ?? 0,
+        divisionAllocatedTotal: pool?.divisionAllocatedTotal ?? 0,
+        unallocatedParentPool: pool?.unallocatedParentPool ?? Number(row.amount),
+        parentDirectCommitted: pool?.parentDirectCommitted ?? 0,
+        unallocatedParentProgramAvailable: pool?.unallocatedParentProgramAvailable ?? programmed?.unprogrammed ?? 0,
+        divisionAllocations: pool?.divisions ?? [],
       })
     );
   }
@@ -171,7 +188,12 @@ export const createAppropriation = async (req, res) => {
   if (req.body.type === "reenacted") throw workflowError("Use the prior-year reenactment action to preserve the source appropriation and prevent duplicate authority.", 400);
   const appropriation = await withAuditTransaction(async (transaction, audit) => {
     await lockAppropriationYear(Number(req.body.fiscalYear), transaction);
-    if (req.body.departmentId) await activeDepartment(req.body.departmentId, { transaction });
+    if (req.body.departmentId) {
+      const dept = await activeDepartment(req.body.departmentId, { transaction });
+      if (dept.unitType === "division") {
+        throw workflowError("Enacted appropriations belong to Parent Departments. Allocate slices to divisions after enactment.", 400);
+      }
+    }
     const created = await Appropriation.create({ ...appropriationValues(req.body), recordedById: req.currentUser.id }, { transaction });
     await audit(actorAudit(req, { actionType: "appropriation.recorded", entityRef: "appropriation", entityId: created.id, summary: `${created.ordinanceNo}: appropriation recorded`, beforeState: null, afterState: recordState(created) }));
     return created;
@@ -194,12 +216,18 @@ export const updateAppropriation = async (req, res) => {
     const statusError = validateStatusChange(appropriation.status, merged.status);
     if (statusError) throw workflowError(statusError);
     const values = appropriationValues(merged);
-    if (values.departmentId && values.departmentId !== appropriation.departmentId) await activeDepartment(values.departmentId, { transaction });
+    if (values.departmentId && values.departmentId !== appropriation.departmentId) {
+      const dept = await activeDepartment(values.departmentId, { transaction });
+      if (dept.unitType === "division") {
+        throw workflowError("Enacted appropriations belong to Parent Departments.", 400);
+      }
+    }
     if (values.type !== appropriation.type && (values.type === "reenacted" || appropriation.type === "reenacted")) throw workflowError("An appropriation's reenactment origin cannot be changed.");
     const balances = await availableFor(appropriation.id, { transaction });
     const planned = await programmedFor(appropriation.id, { transaction });
+    const existingDivAllocs = await DivisionAllocation.count({ where: { appropriationId: appropriation.id }, transaction });
     if (values.amount < Math.max(balances.obligated, planned.programmed)) throw workflowError("The appropriation cannot be reduced below its existing obligations or programmed procurement plans.", 409, { obligated: balances.obligated, programmed: planned.programmed });
-    if (balances.obligated > 0 || planned.programmed > 0) {
+    if (balances.obligated > 0 || planned.programmed > 0 || existingDivAllocs > 0) {
       const changedAuthority = ["fiscalYear", "fund", "expenseClass", "departmentId", "type"].filter((key) => values[key] !== beforeState[key]);
       if (changedAuthority.length) throw workflowError(`This appropriation already supports records. Its ${changedAuthority.join(", ")} cannot be reassigned while those records remain active.`);
     }
@@ -216,10 +244,68 @@ export const getAppropriationBalance = async (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isFinite(id)) return res.status(400).json({ message: "Invalid appropriation reference." });
 
-  const [available, programmed, allocated] = await Promise.all([availableFor(id), programmedFor(id), allocationBalanceFor(id)]);
+  const divisionId = req.query.divisionId != null && req.query.divisionId !== "" ? Number(req.query.divisionId) : null;
+  const [available, programmed, allocated, pool] = await Promise.all([
+    availableFor(id),
+    programmedFor(id),
+    allocationBalanceFor(id),
+    computeAppropriationUnitPool(id),
+  ]);
   if (!available) return res.status(404).json({ message: "Appropriation not found." });
 
-  res.json({ ...available, ...programmed, ...allocated });
+  const divisionPool = divisionId && pool ? pool.divisionsById.get(divisionId) ?? null : null;
+  res.json({
+    ...available,
+    ...programmed,
+    ...allocated,
+    divisionAllocatedTotal: pool?.divisionAllocatedTotal ?? 0,
+    unallocatedParentPool: pool?.unallocatedParentPool ?? available.amount,
+    unallocatedParentProgramAvailable: pool?.unallocatedParentProgramAvailable ?? programmed.unprogrammed,
+    unallocatedParentReserveAvailable: pool?.unallocatedParentReserveAvailable ?? allocated.unallocatedAvailable,
+    divisionAllocations: pool?.divisions ?? [],
+    divisionPool,
+  });
+};
+
+export const getAppropriationDivisions = async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isFinite(id) || id <= 0) {
+    return res.status(400).json({ message: "Invalid appropriation reference." });
+  }
+  const pool = await computeAppropriationUnitPool(id);
+  if (!pool) return res.status(404).json({ message: "Appropriation not found." });
+  const availableDivisions = pool.departmentId
+    ? await Department.findAll({
+        where: { parentDepartmentId: pool.departmentId, unitType: "division", status: "active" },
+        attributes: ["id", "code", "name", "status"],
+        order: [["name", "ASC"]],
+      })
+    : [];
+  const { divisionsById: _ignored, ...rest } = pool;
+  void _ignored;
+  res.json({ ...rest, availableDivisions });
+};
+
+export const updateAppropriationDivisions = async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isFinite(id) || id <= 0) {
+    return res.status(400).json({ message: "Invalid appropriation reference." });
+  }
+  const pool = await withAuditTransaction(async (transaction, audit) => {
+    const appr = await Appropriation.findByPk(id, { attributes: ["id", "fiscalYear"], transaction });
+    if (!appr) throw workflowError("Appropriation not found.", 404);
+    await lockAppropriationYear(appr.fiscalYear, transaction);
+    return upsertDivisionAllocations({
+      appropriationId: id,
+      items: req.body?.allocations ?? req.body?.divisions ?? req.body,
+      req,
+      transaction,
+      audit: (entry) => audit(actorAudit(req, entry)),
+    });
+  });
+  const { divisionsById: _ignored, ...rest } = pool;
+  void _ignored;
+  res.json(rest);
 };
 
 // ── Budget monitor ───────────────────────────────────────────────────────────

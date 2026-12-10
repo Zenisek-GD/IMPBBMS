@@ -1,3 +1,19 @@
 {
-    "chat.disableAIFeatures": false
+  "chat.disableAIFeatures": false,
+  "eslint.workingDirectories": [
+    "municipal_backend",
+    "municipal-frontend"
+  ],
+  "editor.defaultFormatter": "esbenp.prettier-vscode",
+  "[javascript]": {
+    "editor.formatOnSave": false
+  },
+  "[javascriptreact]": {
+    "editor.formatOnSave": false
+  },
+  "tailwindCSS.includeLanguages": {
+    "javascript": "javascript",
+    "javascriptreact": "javascriptreact"
+  },
+  "files.eol": "\n"
 }

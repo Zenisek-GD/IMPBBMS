@@ -22,6 +22,7 @@ import { InvestmentProgram, AipEntry } from "../models/investmentProgramModel.js
 import { Department } from "../models/departmentModel.js";
 import { User } from "../models/userModel.js";
 import { reconcileReenactedAppropriations } from "../services/budgetControls.js";
+import { createProposalDivisionAllocation } from "../services/divisionAllocations.js";
 import { fiscalYearFilter } from "../services/financialCalculations.js";
 import {
   evaluateTransition,
@@ -62,6 +63,9 @@ const serializeLine = (line) => ({
   finalAmount: line.finalAmount === null ? null : num(line.finalAmount),
   remarks: line.remarks,
   aipEntryId: line.aipEntryId,
+  divisionId: line.divisionId ?? null,
+  divisionCode: line.division?.code ?? null,
+  divisionName: line.division?.name ?? null,
   isDevelopmentFund: Boolean(line.isDevelopmentFund),
   isLdrrmf: Boolean(line.isLdrrmf),
   aipEntryTitle: line.aipEntry?.title ?? null,
@@ -128,7 +132,14 @@ const budgetIncludes = {
       include: [
         { model: Department, as: "office" },
         { model: User, as: "preparedBy", attributes: ["id", "name"] },
-        { model: BudgetProposalLine, as: "lines", include: [{ model: AipEntry, as: "aipEntry" }] },
+        {
+          model: BudgetProposalLine,
+          as: "lines",
+          include: [
+            { model: AipEntry, as: "aipEntry" },
+            { model: Department, as: "division", attributes: ["id", "code", "name", "unitType", "parentDepartmentId"] },
+          ],
+        },
       ],
     },
     {
@@ -326,6 +337,15 @@ const releaseAppropriations = async (budget, proposals, { userId, transaction })
         },
         { transaction }
       );
+      if (line.divisionId) {
+        await createProposalDivisionAllocation({
+          appropriation,
+          divisionId: line.divisionId,
+          amount,
+          userId,
+          transaction,
+        });
+      }
       created.push(appropriation);
     }
   }

@@ -33,6 +33,7 @@ import planningRoutes from "./planningRoutes.js";
 import budgetPreparationRoutes from "./budgetPreparationRoutes.js";
 import messageRoutes from "./messageRoutes.js";
 import appRoutes from "./appRoutes.js";
+import marketScopingRoutes from "./marketScopingRoutes.js";
 import prRoutes from "./prRoutes.js";
 import settingsRoutes from "./settingsRoutes.js";
 import vendorRoutes from "./vendorRoutes.js";
@@ -95,6 +96,7 @@ router.use("/api/budget-preparation", budgetPreparationRoutes);
 // them is an officer's job, and the write half lives on the public router.
 router.use("/api/messages", messageRoutes);
 
+router.use("/api/market-scoping", marketScopingRoutes);
 router.use("/api/app-entries", appRoutes);
 router.use("/api/purchase-requisitions", prRoutes);
 router.use("/api/settings", settingsRoutes);

@@ -18,6 +18,7 @@ import {
   returnProposal,
 } from "../controllers/budgetProposalController.js";
 import { requirePermission, requireAnyPermission } from "../middleware/permissionMiddleware.js";
+import { traceBudgetProposalLine } from "../controllers/traceabilityController.js";
 
 const router = express.Router();
 
@@ -95,5 +96,6 @@ router.post(
   requireAnyPermission("budget.reviewProposal", "budget.consolidateProposals"),
   returnProposal
 );
+router.get("/proposal-lines/:lineId/traceability", requirePermission("budget.view"), traceBudgetProposalLine);
 
 export default router;

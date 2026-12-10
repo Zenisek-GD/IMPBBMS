@@ -54,6 +54,10 @@ import { migrateProcurementWorkflow } from "./services/migrateProcurementWorkflo
 import { migrateAuditVisibility } from "./services/migrateAuditVisibility.js";
 import { migratePublicMessageProjectContext } from "./services/migratePublicMessageProjectContext.js";
 import { migrateBudgetControls } from "./services/migrateBudgetControls.js";
+import { migrateMarketScoping } from "./services/migrateMarketScoping.js";
+import { ensureDepartmentHierarchyColumns, migrateDepartmentHierarchy } from "./services/migrateDepartmentHierarchy.js";
+import { ensureProposalsToProcurementColumns, migrateProposalsToProcurement } from "./services/migrateProposalsToProcurement.js";
+import { migrateAiDecisionSupport } from "./migrateAiDecisionSupport.js";
 
 const args = new Set(process.argv.slice(2));
 const mode = args.has("--force")
@@ -161,7 +165,11 @@ const run = async () => {
     process.exit(drifted === 0 ? 0 : 1);
   }
 
-  if (mode !== "force") await migrateRoleSecurity();
+  if (mode !== "force") {
+    await migrateRoleSecurity();
+    await ensureDepartmentHierarchyColumns();
+    await ensureProposalsToProcurementColumns();
+  }
 
   if (mode === "force") {
     if (!args.has("--yes") && !process.stdin.isTTY) {
@@ -208,6 +216,26 @@ const run = async () => {
 
   const budgetControls = await migrateBudgetControls();
   console.log(`Budget controls ready: ${budgetControls.granted} new role permissions granted.`);
+
+  const marketScoping = await migrateMarketScoping();
+  console.log(
+    `Market Scoping ready: ${marketScoping.tablesSynced} tables synced, ${marketScoping.permissionsGranted} new role permissions granted.`
+  );
+
+  const deptHierarchy = await migrateDepartmentHierarchy();
+  console.log(
+    `Department hierarchy ready: ${deptHierarchy.added.length} columns added, ${deptHierarchy.permissionsGranted} new role permissions granted.`
+  );
+
+  const aiDss = await migrateAiDecisionSupport();
+  console.log(
+    `AI Decision Support ready: ${aiDss.tables.length} tables synced, ${aiDss.permissionsGranted} new role permissions granted.`
+  );
+
+  const proposalsLink = await migrateProposalsToProcurement();
+  console.log(
+    `Proposals-to-Procurement ready: ${proposalsLink.added.length} columns added.`
+  );
 
   await sequelize.close();
   process.exit(0);

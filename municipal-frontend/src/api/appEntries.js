@@ -3,11 +3,23 @@ import { apiClient } from './client'
 export const fetchAppEntries = (params = {}) =>
   apiClient.get('/app-entries', { params }).then((res) => res.data)
 
+export const fetchAppSummary = (params = {}) =>
+  apiClient.get('/app-entries/summary', { params }).then((res) => res.data)
+
+export const fetchProposalLineOptions = (params = {}) =>
+  apiClient.get('/app-entries/proposal-line-options', { params }).then((res) => res.data)
+
 export const createAppEntry = (payload) =>
   apiClient.post('/app-entries', payload).then((res) => res.data)
 
 export const updateAppEntry = (id, payload) =>
   apiClient.patch(`/app-entries/${id}`, payload).then((res) => res.data)
+
+export const carryForwardAppEntry = (id, payload = {}) =>
+  apiClient.post(`/app-entries/${id}/carry-forward`, payload).then((res) => res.data)
+
+export const fetchAppEntryTraceability = (id) =>
+  apiClient.get(`/app-entries/${id}/traceability`).then((res) => res.data)
 
 export const fetchAppEvidence = (id) =>
   apiClient.get(`/app-entries/${id}/evidence`).then((res) => res.data)

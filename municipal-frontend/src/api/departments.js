@@ -22,5 +22,24 @@ export const DEPARTMENT_TYPES = [
   { key: 'executive', label: 'Executive Office' },
 ]
 
+export const UNIT_TYPES = [
+  { key: 'department', label: 'Department (Top-Level)' },
+  { key: 'division', label: 'Division (Sub-Unit)' },
+]
+
 export const departmentTypeLabel = (key) =>
   DEPARTMENT_TYPES.find((type) => type.key === key)?.label ?? key
+
+export const formatOfficeHierarchyLabel = (office) => {
+  if (!office) return ''
+  const codePrefix = office.code ? `${office.code} — ` : ''
+  const parentLabel =
+    office.parentName ??
+    office.parentDepartment?.name ??
+    office.parentCode ??
+    office.parentDepartment?.code
+  if (office.unitType === 'division' && parentLabel) {
+    return `${codePrefix}${parentLabel} / ${office.name}`
+  }
+  return `${codePrefix}${office.name}`
+}

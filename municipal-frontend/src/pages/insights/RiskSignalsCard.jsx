@@ -1,4 +1,8 @@
-import { ShieldAlert, CalendarClock, Layers, Gavel, CheckCircle2, Info, AlertCircle, Sparkles } from 'lucide-react'
+import { useMemo } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { ShieldAlert, CalendarClock, Layers, Gavel, CheckCircle2, Info, AlertCircle, Sparkles, Scale, ExternalLink } from 'lucide-react'
+import { useAuth } from '../../context/useAuth'
+import { resolveSafeDssRoute, labelForDssRoute } from '../../config/dssRoutes'
 import Card from '../../components/ui/Card'
 import Badge from '../../components/ui/Badge'
 
@@ -35,6 +39,12 @@ const GROUP_META = [
     shortLabel: 'Operational bottlenecks',
     icon: AlertCircle,
   },
+  {
+    key: 'marketScopingRisks',
+    title: 'Market Scoping & Pre-Planning Readiness',
+    shortLabel: 'Market scoping',
+    icon: Scale,
+  },
 ]
 
 const buildRiskQuestion = (item) => {
@@ -65,10 +75,60 @@ const buildRiskQuestion = (item) => {
   if (item.type === 'epaAwardHold') {
     return `What activities are allowed and prohibited for Early Procurement Activity ${item.referenceNo} before the Appropriation Ordinance is enacted under IRR Sec. 7.6?`
   }
+  if (item.type === 'missingMarketScoping') {
+    return `Under RA 12009 Sec. 10 and GPPB Res. 03-2025, what market scoping documentation should ${item.departmentCode || 'the procuring unit'} complete before advancing "${item.projectTitle || 'this APP item'}"?`
+  }
+  if (item.type === 'abcAboveMarketMedian') {
+    return `Why does proposed ABC (${peso(item.abc)}) for ${item.referenceNo} exceed the comparable market median (${peso(item.medianTotalPrice)}), and what justification or adjustment is required under RA 12009 IRR Sec. 10.4?`
+  }
+  if (item.type === 'singleSourceMarketRisk') {
+    return `Market scoping ${item.referenceNo} found limited capable suppliers (${item.suppliersCapableCount ?? 1}). Does this automatically make Direct Contracting valid under RA 12009, or what further market validation is required?`
+  }
+  if (String(item.type || '').startsWith('marketScoping') || item.marketScopingId) {
+    return `Under RA 12009 Sec. 10 and IRR Sec. 10.4, how should we address "${item.title || item.type}" for ${item.referenceNo || item.projectTitle || 'this market scoping study'}?`
+  }
   return `What RA 12009 or LGC compliance actions apply to this indicator (${item.ruleRef})?`
 }
 
+const routeForRiskItem = (item) => {
+  if (!item) return null
+  if (item.marketScopingId) return `/market-scoping/${item.marketScopingId}`
+  switch (item.type) {
+    case 'unprogrammedReversion':
+      return '/budget/appropriations'
+    case 'reversionFeasibility':
+      return '/budget/unexpended'
+    case 'potentialSplitting':
+    case 'stalledRequisition':
+      return '/purchase-requisitions'
+    case 'pendingProtest':
+      return '/protests'
+    case 'failedBidding':
+    case 'singleBidderTender':
+    case 'tightAbcClustering':
+    case 'awardConcentration':
+    case 'epaAwardHold':
+      return '/secretariat/rfq'
+    case 'contractDelay':
+      return '/contracts'
+    case 'missingMarketScoping':
+      return '/app-entries'
+    default:
+      if (String(item.type || '').startsWith('marketScoping')) return '/market-scoping'
+      return null
+  }
+}
+
 export default function RiskSignalsCard({ riskSignals, onAskAboutRisk }) {
+  const navigate = useNavigate()
+  const { user } = useAuth()
+  const roleKey = user?.role ?? user?.Role?.key ?? ''
+  const permissionsKey = (user?.permissions ?? []).join(',')
+  const userPermissions = useMemo(
+    () => (permissionsKey ? permissionsKey.split(',') : []),
+    [permissionsKey]
+  )
+
   if (!riskSignals) return null
 
   const {
@@ -132,7 +192,7 @@ export default function RiskSignalsCard({ riskSignals, onAskAboutRisk }) {
         <div className="mt-4 flex items-start gap-2.5 rounded-md border border-success/25 bg-success/10 p-4">
           <CheckCircle2 size={16} className="mt-0.5 shrink-0 text-success" />
           <p className="text-[13px] text-text-secondary">
-            No reversion feasibility, contract-splitting, post-opening bidding, or operational compliance flags for this view.
+            No reversion feasibility, contract-splitting, post-opening bidding, operational, or market scoping compliance flags for this view.
             {daysToYearEnd === null && ' Select a specific fiscal year to run year-end reversion checks.'}
           </p>
         </div>
@@ -185,6 +245,11 @@ export default function RiskSignalsCard({ riskSignals, onAskAboutRisk }) {
                           <p className="mt-1.5 max-w-[72ch] text-[13px] leading-relaxed text-navy">
                             {item.summary}
                           </p>
+                          {item.suggestedAction && (
+                            <p className="mt-1 max-w-[72ch] text-xs text-text-secondary">
+                              Suggested action: {item.suggestedAction}
+                            </p>
+                          )}
                           <p className="mt-1 text-[11.5px] text-text-faint">{item.ruleRef}</p>
                         </div>
 
@@ -199,16 +264,33 @@ export default function RiskSignalsCard({ riskSignals, onAskAboutRisk }) {
                               {peso(item.combinedAmount)}
                             </p>
                           )}
-                          {onAskAboutRisk && (
-                            <button
-                              type="button"
-                              onClick={() => onAskAboutRisk(buildRiskQuestion(item))}
-                              className="inline-flex items-center gap-1 rounded-md border border-info/30 bg-info/10 px-2.5 py-1 text-xs font-medium text-info transition-colors hover:bg-info/15"
-                            >
-                              <Sparkles size={12} />
-                              <span>Ask AI</span>
-                            </button>
-                          )}
+                          <div className="flex flex-wrap items-center justify-end gap-1.5">
+                            {(() => {
+                              const target = routeForRiskItem(item)
+                              const safeRoute = resolveSafeDssRoute(target, roleKey, userPermissions)
+                              if (!safeRoute || safeRoute === '/dss') return null
+                              return (
+                                <button
+                                  type="button"
+                                  onClick={() => navigate(safeRoute)}
+                                  className="inline-flex items-center gap-1 rounded-md border border-border-muted bg-surface px-2.5 py-1 text-xs font-medium text-navy transition-colors hover:border-accent hover:text-accent"
+                                >
+                                  <span>Open {labelForDssRoute(safeRoute)}</span>
+                                  <ExternalLink size={11} />
+                                </button>
+                              )
+                            })()}
+                            {onAskAboutRisk && (
+                              <button
+                                type="button"
+                                onClick={() => onAskAboutRisk(buildRiskQuestion(item))}
+                                className="inline-flex items-center gap-1 rounded-md border border-info/30 bg-info/10 px-2.5 py-1 text-xs font-medium text-info transition-colors hover:bg-info/15"
+                              >
+                                <Sparkles size={12} />
+                                <span>Ask AI</span>
+                              </button>
+                            )}
+                          </div>
                         </div>
                       </div>
                     </li>

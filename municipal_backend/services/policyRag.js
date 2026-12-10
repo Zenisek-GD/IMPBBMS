@@ -3,6 +3,11 @@ import fs from "node:fs";
 import { Op } from "sequelize";
 import { GoogleGenAI } from "@google/genai";
 import { PolicyKnowledgeChunk } from "../models/aiDssModel.js";
+import {
+  svpCeilingFor,
+  DIRECT_ACQUISITION_CEILING,
+  MANDATORY_PREBID_CONFERENCE_FLOOR,
+} from "./procurementThresholds.js";
 
 // ── HYBRID STATUTORY RAG ENGINE (RA 12009 IRR + RA 7160 LGC + RA 10173) ──────
 // Stores verified statutory chunks and optional Gemini embeddings inside MySQL
@@ -261,9 +266,8 @@ export const rankPolicyChunks = (
   const unknownTermIdf = Math.log(list.length + 1) + 1;
 
   let usedVector = false;
-  const scored = list.map((chunk) => {
+  const preliminary = list.map((chunk) => {
     const lexicalScore = scoreChunkLexically(queryTokens, querySections, queryLower, chunk, idf, unknownTermIdf);
-    let finalScore = lexicalScore;
     let vectorScore = null;
 
     if (
@@ -278,7 +282,38 @@ export const rankPolicyChunks = (
       // trivia from crossing MIN_GROUNDING_SCORE while preserving strong semantic
       // matches (0.70-0.95) for paraphrased & Taglish procurement questions.
       vectorScore = Number(Math.max(0, (rawCosine - 0.52) / 0.48).toFixed(4));
-      finalScore = Number(Math.max(lexicalScore, 0.62 * vectorScore + 0.38 * lexicalScore).toFixed(4));
+    }
+
+    return { chunk, lexicalScore, vectorScore };
+  });
+
+  // Compute Reciprocal Rank Fusion (RRF, k=60) ranks across lexical and semantic lists
+  const RRF_K = 60;
+  const lexSorted = [...preliminary].sort((a, b) => b.lexicalScore - a.lexicalScore);
+  const lexRankByKey = new Map(lexSorted.map((item, idx) => [item.chunk.chunkKey, idx + 1]));
+  const vecRankByKey = new Map();
+  if (usedVector) {
+    const vecSorted = [...preliminary].sort((a, b) => (b.vectorScore ?? 0) - (a.vectorScore ?? 0));
+    vecSorted.forEach((item, idx) => vecRankByKey.set(item.chunk.chunkKey, idx + 1));
+  }
+  const maxRrf = usedVector ? 2 / (RRF_K + 1) : 1 / (RRF_K + 1);
+
+  const scored = preliminary.map(({ chunk, lexicalScore, vectorScore }) => {
+    const lexRank = lexRankByKey.get(chunk.chunkKey) ?? list.length;
+    const vecRank = usedVector ? (vecRankByKey.get(chunk.chunkKey) ?? list.length) : null;
+    const rrfRaw =
+      (lexicalScore > 0 ? 1 / (RRF_K + lexRank) : 0) +
+      (usedVector && (vectorScore ?? 0) > 0 ? 1 / (RRF_K + vecRank) : 0);
+    const rrfScore = Number(Math.min(1, rrfRaw / maxRrf).toFixed(4));
+
+    let finalScore = lexicalScore;
+    if (usedVector && vectorScore !== null) {
+      const baseScore = Math.max(lexicalScore, 0.62 * vectorScore + 0.38 * lexicalScore);
+      // Apply bounded RRF agreement boost only when both lexical and vector match meaningfully
+      finalScore =
+        lexicalScore >= 0.12 && vectorScore >= 0.12
+          ? Number(Math.min(1, baseScore * 0.86 + rrfScore * 0.22).toFixed(4))
+          : Number(baseScore.toFixed(4));
     }
 
     return {
@@ -292,11 +327,14 @@ export const rankPolicyChunks = (
       sourceReference: chunk.sourceReference ?? null,
       lexicalScore,
       vectorScore,
+      lexRank,
+      vecRank,
+      rrfScore,
       score: finalScore,
     };
   });
 
-  scored.sort((a, b) => b.score - a.score || b.lexicalScore - a.lexicalScore);
+  scored.sort((a, b) => b.score - a.score || b.rrfScore - a.rrfScore || b.lexicalScore - a.lexicalScore);
   const sliced = scored.slice(0, topK);
   const filtered =
     minChunkScore > 0
@@ -307,7 +345,46 @@ export const rankPolicyChunks = (
     chunks: filtered,
     topScore: sliced[0]?.score ?? 0,
     retrievalMode: usedVector ? "hybrid" : "lexical",
+    fusionMethod: usedVector ? "rrf+weighted" : "lexical-tfidf",
   };
+};
+
+/**
+ * Dynamically builds non-sensitive runtime policy chunks reflecting this LGU's
+ * current income class thresholds and active Market Scoping gate configuration.
+ */
+export const buildDynamicPolicyContextChunks = ({ lgu = null, marketScopingPolicy = null } = {}) => {
+  const safeLgu = lgu && typeof lgu === "object" ? lgu : {};
+  const lguType = safeLgu.lguType ?? "municipality";
+  const incomeClass = safeLgu.incomeClass ?? "2nd";
+  const svpCeiling = svpCeilingFor({ lguType, incomeClass, applicableLimits: safeLgu.applicableLimits });
+  const chunks = [
+    {
+      chunkKey: "dynamic.lgu.thresholds",
+      law: "RA 12009 IRR (LGU Active Configuration)",
+      sectionRef: "IRR Sec. 34.2 / Sec. 32.1 / Sec. 51.1",
+      title: `Active LGU Procurement Thresholds (${incomeClass} Class ${lguType})`,
+      topicTags: ["svp", "ceiling", "threshold", "direct acquisition", "pre-bid", "lgu", "mode"],
+      content: `This municipality is configured as a ${incomeClass} class ${lguType}. Active statutory thresholds: Direct Acquisition ceiling is ₱${DIRECT_ACQUISITION_CEILING.toLocaleString("en-PH")} (IRR Sec. 32.1); Small Value Procurement (SVP) ceiling is ₱${svpCeiling.toLocaleString("en-PH")} (IRR Sec. 34.2); Mandatory Pre-Bid Conference floor for competitive selection is ₱${MANDATORY_PREBID_CONFERENCE_FLOOR.toLocaleString("en-PH")} (IRR Sec. 51.1).`,
+      sourceReference: "ProcureNance Active LGU Profile",
+    },
+  ];
+  if (marketScopingPolicy && typeof marketScopingPolicy === "object") {
+    const mode = marketScopingPolicy.gateMode ?? "advisory";
+    const threshold = Number(
+      marketScopingPolicy.mandatoryThresholdAbc ?? marketScopingPolicy.mandatoryThreshold ?? 200_000
+    );
+    chunks.push({
+      chunkKey: "dynamic.marketScoping.gate",
+      law: "RA 12009 Sec. 10 / GPPB Res. No. 03-2025",
+      sectionRef: "IRR Sec. 10.4 (LGU Gate Policy)",
+      title: "Active Municipal Market Scoping Gate Policy",
+      topicTags: ["market scoping", "gate", "ppmp", "app", "threshold", "canvass", "rfi", "abc"],
+      content: `Current municipal Market Scoping enforcement mode is "${mode}" with threshold ₱${threshold.toLocaleString("en-PH")}. Market Scoping is a preliminary planning control (IRR Sec. 10.4); there is no hardcoded 3-quotation universal block where market limitations are documented.`,
+      sourceReference: "ProcureNance Market Scoping Policy",
+    });
+  }
+  return chunks;
 };
 
 export const embedTextWithGemini = async (
@@ -460,22 +537,39 @@ export const loadActivePolicyChunks = async () => {
   return loadStatutoryCorpus();
 };
 
+const countChunksByLaw = (list = []) => {
+  const counts = new Map();
+  for (const row of list) {
+    const law = String(row?.law || "Other").trim();
+    counts.set(law, (counts.get(law) ?? 0) + 1);
+  }
+  return [...counts.entries()]
+    .map(([law, count]) => ({ law, count }))
+    .sort((a, b) => b.count - a.count || a.law.localeCompare(b.law));
+};
+
 export const getPolicyIndexStats = async () => {
   try {
     const rows = await PolicyKnowledgeChunk.findAll({
       where: { isActive: true },
-      attributes: ["id", "embeddingModel", "embeddingVector"],
+      attributes: ["id", "law", "embeddingModel", "embeddingVector"],
     });
-    const embeddedChunks = rows.filter((r) => Array.isArray(r.embeddingVector) && r.embeddingVector.length > 0).length;
+    const sourceList = rows.length > 0 ? rows : loadStatutoryCorpus();
+    const embeddedChunks = rows.filter(
+      (r) => Array.isArray(r.embeddingVector) && r.embeddingVector.length > 0
+    ).length;
     return {
-      indexedChunks: rows.length || loadStatutoryCorpus().length,
+      indexedChunks: sourceList.length,
       embeddedChunks,
+      byLaw: countChunksByLaw(sourceList),
       fromDatabase: rows.length > 0,
     };
   } catch {
+    const corpus = loadStatutoryCorpus();
     return {
-      indexedChunks: loadStatutoryCorpus().length,
+      indexedChunks: corpus.length,
       embeddedChunks: 0,
+      byLaw: countChunksByLaw(corpus),
       fromDatabase: false,
     };
   }

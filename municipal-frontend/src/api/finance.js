@@ -41,6 +41,15 @@ export const fetchAppropriationOptions = () =>
 export const fetchAppropriationBalance = (id) =>
   apiClient.get(`/finance/appropriations/${id}/balance`).then((res) => res.data)
 
+export const fetchAppropriationTraceability = (id) =>
+  apiClient.get(`/finance/appropriations/${id}/traceability`).then((res) => res.data)
+
+export const fetchAppropriationDivisions = (id) =>
+  apiClient.get(`/finance/appropriations/${id}/divisions`).then((res) => res.data)
+
+export const saveAppropriationDivisions = (id, payload) =>
+  apiClient.put(`/finance/appropriations/${id}/divisions`, payload).then((res) => res.data)
+
 export const createAppropriation = (payload) =>
   apiClient.post('/finance/appropriations', payload).then((res) => res.data)
 

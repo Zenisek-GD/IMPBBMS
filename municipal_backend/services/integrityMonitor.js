@@ -85,6 +85,12 @@ const WATCHED = {
     label: (row) => row.projectTitle,
     severity: "high",
   },
+  divisionAllocation: {
+    load: async () => (await import("../models/divisionAllocationModel.js")).DivisionAllocation,
+    columns: ["appropriationId", "divisionId", "fiscalYear", "amount", "status"],
+    label: (row) => `division allocation #${row.id}`,
+    severity: "critical",
+  },
 };
 
 const MATERIAL = (entityRef) => WATCHED[entityRef]?.columns ?? [];

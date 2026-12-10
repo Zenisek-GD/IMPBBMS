@@ -2,13 +2,17 @@ import OptionalWorkflowInput from '../../components/ui/OptionalWorkflowInput'
 import { useActionQueue } from '../../context/useActionQueue'
 import FiscalYearFilter from '../../components/ui/FiscalYearFilter'
 import { useEffect, useRef, useState } from 'react'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useForm, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
-import { Plus, ClipboardList, Info, Lock } from 'lucide-react'
+import { Plus, ClipboardList, Info, Lock, Scale, ExternalLink, Link2, AlertTriangle, GitCommitHorizontal, ArrowRightCircle, CheckCircle2 } from 'lucide-react'
+import TraceabilityDrawer from '../../components/procurement/TraceabilityDrawer'
 import * as appApi from '../../api/appEntries'
 import * as financeApi from '../../api/finance'
 import * as planningApi from '../../api/planning'
+import * as marketScopingApi from '../../api/marketScoping'
+import { MS_STATUS_LABELS } from '../../api/marketScoping'
 import {
   APP_STATUS_LABELS,
   APP_STATUS_TONES,
@@ -40,6 +44,7 @@ import { useServerTable } from '../../components/ui/useServerTable'
 import useDraftRecovery from '../../hooks/useDraftRecovery'
 import { currentFiscalYear } from '../../utils/fiscalYear'
 import { CommitteeActionModal } from '../bidding/EvaluationForms'
+import InlineAiCopilot from '../../components/ai/InlineAiCopilot'
 
 const QUARTERS = ['Q1', 'Q2', 'Q3', 'Q4']
 const PROCUREMENT_CATEGORIES = [
@@ -62,6 +67,7 @@ const entrySchema = z
     categoryDetails: z.string().max(255, 'Category details must be at most 255 characters.').optional(),
     category: z.enum(['goods', 'infrastructure', 'consulting', '']),
     aipEntryId: z.union([z.coerce.number().positive(), z.literal('')]),
+    budgetProposalLineId: z.union([z.coerce.number().positive(), z.literal('')]).optional(),
     appropriationId: z.union([
       z.coerce.number().positive('Select the appropriation line this plan is charged against.'),
       z.literal(''),
@@ -95,11 +101,13 @@ const peso = (value) =>
   `₱${Number(value).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 
 function EntryFormModal({ title, defaultValues, onSubmit, onClose }) {
+  const { user } = useAuth()
   const { fiscalYear } = useActionQueue()
   const [serverError, setServerError] = useState('')
   const [suggestion, setSuggestion] = useState(null)
   const [appropriations, setAppropriations] = useState([])
   const [aipEntries, setAipEntries] = useState([])
+  const [proposalLines, setProposalLines] = useState([])
   const [linkedRecordsLoading, setLinkedRecordsLoading] = useState(true)
   const [linkedRecordsError, setLinkedRecordsError] = useState(false)
   const [linkedRecordsReload, setLinkedRecordsReload] = useState(0)
@@ -128,6 +136,7 @@ function EntryFormModal({ title, defaultValues, onSubmit, onClose }) {
     },
   })
 
+  const implementingUnitId = defaultValues?.implementingUnitId ?? null
   // Ask the server what mode the ABC implies, as it is typed. The thresholds
   // come from the RA 12009 IRR and depend on the LGU's classification, so this
   // is not something the frontend can work out on its own.
@@ -138,11 +147,18 @@ function EntryFormModal({ title, defaultValues, onSubmit, onClose }) {
     Promise.all([
       financeApi.fetchAppropriations({ chargeable: 'true', fiscalYear: 'all' }),
       planningApi.fetchAipEntries({ fiscalYear: 'all' }),
+      appApi
+        .fetchProposalLineOptions({
+          fiscalYear: 'all',
+          ...(implementingUnitId ? { implementingUnitId } : {}),
+        })
+        .catch(() => []),
     ])
-      .then(([lines, projects]) => {
+      .then(([lines, projects, propLines]) => {
         if (cancelled) return
-        setAppropriations(lines)
-        setAipEntries(projects)
+        setAppropriations(Array.isArray(lines) ? lines : [])
+        setAipEntries(Array.isArray(projects) ? projects : [])
+        setProposalLines(Array.isArray(propLines) ? propLines : [])
         setLinkedRecordsError(false)
         setLinkedRecordsLoading(false)
 
@@ -167,13 +183,14 @@ function EntryFormModal({ title, defaultValues, onSubmit, onClose }) {
     return () => {
       cancelled = true
     }
-  }, [getValues, linkedRecordsReload, setValue])
+  }, [getValues, implementingUnitId, linkedRecordsReload, setValue])
 
   const watchedAbc = useWatch({ control, name: 'abc' })
   const watchedCategory = useWatch({ control, name: 'category' })
   const watchedMode = useWatch({ control, name: 'procurementMode' })
   const justificationStatus = useWatch({ control, name: 'justificationStatus' })
   const watchedAipEntry = useWatch({ control, name: 'aipEntryId' })
+  const watchedProposalLine = useWatch({ control, name: 'budgetProposalLineId' })
   const selectedProject = aipEntries.find((entry) => String(entry.id) === String(watchedAipEntry))
   const watchedAppropriation = useWatch({ control, name: 'appropriationId' })
   const year = Number(watchedFiscalYear)
@@ -183,9 +200,12 @@ function EntryFormModal({ title, defaultValues, onSubmit, onClose }) {
     Number(watchedFiscalYear),
     ...aipEntries.map((entry) => Number(entry.fiscalYear)),
     ...appropriations.map((line) => Number(line.fiscalYear)),
+    ...proposalLines.map((line) => Number(line.fiscalYear)),
   ].filter((value) => Number.isInteger(value) && value >= 2000 && value <= 2100))].sort((a, b) => b - a)
   const yearAipEntries = aipEntries.filter((entry) => Number(entry.fiscalYear) === year)
   const yearAppropriations = appropriations.filter((line) => Number(line.fiscalYear) === year)
+  const yearProposalLines = proposalLines.filter((line) => Number(line.fiscalYear) === year)
+  const selectedProposalLine = yearProposalLines.find((line) => String(line.id) === String(watchedProposalLine))
   const selectedLine = yearAppropriations.find((row) => String(row.id) === String(watchedAppropriation))
   const fiscalYearRegistration = register('fiscalYear')
   const planCycleRegistration = register('planCycle')
@@ -325,6 +345,7 @@ function EntryFormModal({ title, defaultValues, onSubmit, onClose }) {
                 fiscalYearRegistration.onChange(event)
                 setValue('aipEntryId', '')
                 setValue('appropriationId', '')
+                setValue('budgetProposalLineId', '')
               }}
               className="w-full rounded border border-border-muted bg-surface px-3 py-2 text-[13px] text-navy focus:border-navy focus:outline-none"
             >
@@ -373,6 +394,52 @@ function EntryFormModal({ title, defaultValues, onSubmit, onClose }) {
             )}
           </div>
 
+          {isIndicative && (
+            <div>
+              <label className="mb-1 block text-[11px] font-medium tracking-[0.03em] text-text-secondary uppercase">
+                Supporting budget proposal line (Sec. 7.7.1–7.7.2)
+              </label>
+              <select
+                {...register('budgetProposalLineId', {
+                  onChange: (event) => {
+                    const chosen = yearProposalLines.find((line) => String(line.id) === String(event.target.value))
+                    if (chosen?.aipEntryId && !getValues('aipEntryId')) {
+                      setValue('aipEntryId', String(chosen.aipEntryId))
+                    }
+                  },
+                })}
+                className="w-full rounded border border-border-muted bg-surface px-3 py-2 text-[13px] text-navy focus:border-navy focus:outline-none"
+              >
+                <option value="">— optional or unlinked pre-budget indicative PPMP —</option>
+                {yearProposalLines.map((line) => (
+                  <option key={line.id} value={line.id}>
+                    {line.title} · {peso(line.remainingIndicativeBalance)} remaining of {peso(line.activeCeiling)}
+                    {line.divisionName ? ` (${line.divisionName})` : ''}
+                  </option>
+                ))}
+              </select>
+              {selectedProposalLine && (
+                <div className="mt-1.5 rounded border border-info/25 bg-info-soft px-3 py-2 text-xs text-navy">
+                  <p>
+                    Proposal Ceiling: <strong>{peso(selectedProposalLine.activeCeiling)}</strong> · Planned in Indicative PPMPs:{' '}
+                    <strong>{peso(selectedProposalLine.committedIndicativeAbc)}</strong> · Available:{' '}
+                    <strong>{peso(selectedProposalLine.remainingIndicativeBalance)}</strong>
+                  </p>
+                  {selectedProposalLine.linkedAppropriationOrdinanceNo && (
+                    <p className="mt-0.5 text-[11px] text-success">
+                      Enacted appropriation ready: {selectedProposalLine.linkedAppropriationOrdinanceNo}
+                    </p>
+                  )}
+                </div>
+              )}
+              {!linkedRecordsLoading && yearProposalLines.length === 0 && (
+                <p className="mt-1.5 text-xs text-text-faint">
+                  No department budget proposal lines found for FY {year} yet. You may still save this indicative PPMP draft or link a proposal line once Budget Preparation opens.
+                </p>
+              )}
+            </div>
+          )}
+
           {!isIndicative && <div>
             <label className="mb-1 block text-[11px] font-medium tracking-[0.03em] text-text-secondary uppercase">
               Charged against (appropriation line)
@@ -391,13 +458,35 @@ function EntryFormModal({ title, defaultValues, onSubmit, onClose }) {
             {errors.appropriationId && (
               <p className="mt-1 text-xs text-danger">{errors.appropriationId.message}</p>
             )}
-            {selectedLine && (
-              <p className="mt-1.5 text-xs text-text-faint">
-                {selectedLine.fundLabel} · {selectedLine.expenseClassLabel} — {peso(selectedLine.amount)}{' '}
-                appropriated, {peso(selectedLine.programmed)} already planned,{' '}
-                <strong className="text-text-secondary">{peso(selectedLine.unprogrammed)} still unprogrammed</strong>.
-              </p>
-            )}
+            {selectedLine && (() => {
+              const targetUnitId = defaultValues?.implementingUnitId ?? user?.departmentId
+              const mySlice = (selectedLine.divisionAllocations ?? []).find(
+                (d) => Number(d.divisionId) === Number(targetUnitId) && d.status === 'active'
+              )
+              return (
+                <div className="mt-1.5 space-y-1 text-xs text-text-faint">
+                  <p>
+                    {selectedLine.fundLabel} · {selectedLine.expenseClassLabel} — {peso(selectedLine.amount)}{' '}
+                    appropriated, {peso(selectedLine.programmed)} already planned,{' '}
+                    <strong className="text-text-secondary">{peso(selectedLine.unprogrammed)} still unprogrammed</strong>.
+                  </p>
+                  {mySlice ? (
+                    <p className="rounded border border-info/25 bg-info-soft px-2.5 py-1.5 text-navy">
+                      <strong>Your Division Slice ({mySlice.divisionCode}):</strong> {peso(mySlice.amount)}{' '}
+                      sub-allocated · {peso(mySlice.programmed)} planned ·{' '}
+                      <strong>{peso(mySlice.availableForPlanning)} available for planning</strong>.
+                    </p>
+                  ) : Number(selectedLine.divisionAllocatedTotal ?? 0) > 0 && (
+                    <p className="text-text-secondary">
+                      Parent Central Pool after division slices ({peso(selectedLine.divisionAllocatedTotal)}):{' '}
+                      <strong>{peso(selectedLine.unallocatedParentPool)}</strong> total pool (
+                      <strong>{peso(selectedLine.unallocatedParentProgramAvailable ?? selectedLine.unprogrammed)}</strong>{' '}
+                      available for direct parent planning).
+                    </p>
+                  )}
+                </div>
+              )
+            })()}
             {!linkedRecordsLoading && !linkedRecordsError && yearAppropriations.length === 0 && (
               <p className="mt-1.5 text-xs text-warning">
                 No enacted appropriation lines are available for FY {year}. The Budget Officer must record the Appropriation
@@ -621,17 +710,464 @@ function ReturnModal({ entry, onClose, onConfirm }) {
   )
 }
 
+const READINESS_BADGE = {
+  ready: { tone: 'success', label: 'Verified & Current' },
+  inProgress: { tone: 'warning', label: 'In Progress' },
+  expired: { tone: 'danger', label: 'Expired' },
+  archived: { tone: 'neutral', label: 'Archived' },
+  missing: { tone: 'neutral', label: 'Not Linked' },
+}
+
+const buildNewScopingUrl = (entry) => {
+  const qs = new URLSearchParams()
+  if (entry?.id) qs.set('appEntryId', String(entry.id))
+  if (entry?.fiscalYear) qs.set('fiscalYear', String(entry.fiscalYear))
+  if (entry?.projectTitle) qs.set('title', entry.projectTitle)
+  if (entry?.description) qs.set('description', entry.description)
+  if (entry?.category) qs.set('category', entry.category)
+  if (entry?.quantity != null && entry.quantity !== '') qs.set('intendedQuantity', String(entry.quantity))
+  if (entry?.unit) qs.set('unitOfMeasurement', entry.unit)
+  if (entry?.abc != null && entry.abc !== '') qs.set('proposedAbc', String(entry.abc))
+  return `/market-scoping/new?${qs.toString()}`
+}
+
+function LinkMarketScopingModal({ entry, onClose, onLinked }) {
+  const [studies, setStudies] = useState([])
+  const [selectedId, setSelectedId] = useState('')
+  const [loading, setLoading] = useState(true)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    let cancelled = false
+    marketScopingApi
+      .fetchMarketScopings({ fiscalYear: entry.fiscalYear })
+      .then((rows) => {
+        if (cancelled) return
+        const list = Array.isArray(rows) ? rows : rows?.rows ?? []
+        const eligible = list.filter(
+          (s) =>
+            s.status !== 'archived' &&
+            s.isLatestRevision !== false &&
+            (!entry.implementingUnitId || Number(s.departmentId) === Number(entry.implementingUnitId))
+        )
+        setStudies(eligible)
+        if (eligible.length > 0) setSelectedId(String(eligible[0].id))
+      })
+      .catch((err) => {
+        if (!cancelled) setError(err.response?.data?.message ?? 'Could not load market scoping studies.')
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [entry.fiscalYear, entry.implementingUnitId])
+
+  const submit = async () => {
+    if (!selectedId) return
+    setSaving(true)
+    setError('')
+    try {
+      await marketScopingApi.linkAppEntry(selectedId, entry.id)
+      onLinked()
+      onClose()
+    } catch (err) {
+      setError(err.response?.data?.message ?? 'Could not link that market scoping study.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <Modal
+      title="Link Market Scoping Study"
+      subtitle={`FY ${entry.fiscalYear} · ${entry.projectTitle}`}
+      onClose={onClose}
+      size="md"
+    >
+      <div className="flex flex-col gap-4">
+        <p className="text-xs leading-relaxed text-text-secondary">
+          Associate an existing FY {entry.fiscalYear} market scoping study with this PPMP/APP line. Verified
+          findings and market median benchmarks will display directly in procurement planning.
+        </p>
+
+        {loading ? (
+          <p className="text-xs text-text-faint">Loading available studies...</p>
+        ) : studies.length === 0 ? (
+          <p className="rounded border border-border-muted bg-sidebar p-3 text-xs text-text-secondary">
+            No matching FY {entry.fiscalYear} market scoping studies found for this department yet. Create a new study
+            directly from the APP list or Market Scoping workspace.
+          </p>
+        ) : (
+          <label className="block text-xs font-medium text-text-secondary">
+            Select Market Scoping Study
+            <select
+              value={selectedId}
+              onChange={(e) => setSelectedId(e.target.value)}
+              className="mt-1.5 w-full rounded border border-border-muted bg-surface px-3 py-2 text-[13px] text-navy focus:border-navy focus:outline-none"
+            >
+              {studies.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.referenceNo} (v{s.version ?? 1}) · {s.title} [{MS_STATUS_LABELS[s.status] ?? s.status}]
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+
+        {error && (
+          <p role="alert" className="text-xs text-danger">
+            {error}
+          </p>
+        )}
+
+      <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+          <Button variant="secondary" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button disabled={loading || saving || !selectedId} onClick={submit}>
+            {saving ? 'Linking...' : 'Link Study'}
+          </Button>
+        </div>
+      </div>
+    </Modal>
+  )
+}
+
+function CarryForwardModal({ entry, onClose, onCarried }) {
+  const [appropriations, setAppropriations] = useState([])
+  const [appropriationId, setAppropriationId] = useState('')
+  const [abc, setAbc] = useState(entry?.abc != null ? String(entry.abc) : '')
+  const [loading, setLoading] = useState(true)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    let cancelled = false
+    financeApi
+      .fetchAppropriations({ chargeable: 'true', fiscalYear: entry.fiscalYear })
+      .then((rows) => {
+        if (cancelled) return
+        const list = Array.isArray(rows) ? rows : rows?.rows ?? []
+        const deptMatches = list.filter(
+          (a) =>
+            !entry.budgetProposalLineId ||
+            a.budgetProposalLineId == null ||
+            Number(a.budgetProposalLineId) === Number(entry.budgetProposalLineId) ||
+            Number(a.departmentId) === Number(entry.implementingUnitId)
+        )
+        setAppropriations(list)
+        const exactProposalMatch = list.find(
+          (a) => entry.budgetProposalLineId && Number(a.budgetProposalLineId) === Number(entry.budgetProposalLineId)
+        )
+        const fallbackMatch = exactProposalMatch ?? deptMatches[0] ?? list[0]
+        if (fallbackMatch) setAppropriationId(String(fallbackMatch.id))
+      })
+      .catch((err) => {
+        if (!cancelled) setError(err.response?.data?.message ?? 'Could not load enacted appropriations.')
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [entry.fiscalYear, entry.budgetProposalLineId, entry.implementingUnitId])
+
+  const selectedAppr = appropriations.find((a) => String(a.id) === String(appropriationId))
+  const variance = abc !== '' && entry.abc != null ? Number(abc) - Number(entry.abc) : 0
+
+  const submit = async () => {
+    if (!appropriationId) return
+    setSaving(true)
+    setError('')
+    try {
+      const created = await appApi.carryForwardAppEntry(entry.id, {
+        appropriationId: Number(appropriationId),
+        abc: abc === '' ? undefined : Number(abc),
+      })
+      onCarried(created)
+      onClose()
+    } catch (err) {
+      setError(err.response?.data?.message ?? 'Could not carry forward indicative PPMP to Final APP.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <Modal
+      title="Carry forward Indicative PPMP to Final APP"
+      subtitle={`FY ${entry.fiscalYear} · ${entry.projectTitle}`}
+      onClose={onClose}
+      size="md"
+    >
+      <div className="flex flex-col gap-4">
+        <p className="text-xs leading-relaxed text-text-secondary">
+          RA 12009 IRR Sec. 7.7.5: finalize this indicative PPMP against the enacted appropriation ordinance. The indicative origin reference and linked budget proposal line remain preserved for full auditability.
+        </p>
+
+        {loading ? (
+          <p className="text-xs text-text-faint">Loading enacted appropriations…</p>
+        ) : appropriations.length === 0 ? (
+          <p role="alert" className="rounded border border-warning/30 bg-warning/10 p-3 text-xs text-navy">
+            No enacted appropriations are available for FY {entry.fiscalYear} yet. Enact the ordinance in Budget Preparation or Appropriations first.
+          </p>
+        ) : (
+          <>
+            <label className="block text-xs font-medium text-text-secondary">
+              Target Enacted Appropriation
+              <select
+                value={appropriationId}
+                onChange={(e) => setAppropriationId(e.target.value)}
+                className="mt-1.5 w-full rounded border border-border-muted bg-surface px-3 py-2 text-[13px] text-navy focus:border-navy focus:outline-none"
+              >
+                {appropriations.map((row) => (
+                  <option key={row.id} value={row.id}>
+                    {row.ordinanceNo} · {row.title} ({peso(row.unprogrammed ?? row.amount)} unprogrammed)
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            {selectedAppr && (
+              <p className="text-xs text-text-faint">
+                {selectedAppr.fundLabel} · {selectedAppr.expenseClassLabel} — Appropriated {peso(selectedAppr.amount)}
+                {selectedAppr.unprogrammed != null ? ` · ${peso(selectedAppr.unprogrammed)} unprogrammed` : ''}
+              </p>
+            )}
+
+            <label className="block text-xs font-medium text-text-secondary">
+              Final APP ABC (PHP)
+              <input
+                type="number"
+                step="0.01"
+                value={abc}
+                onChange={(e) => setAbc(e.target.value)}
+                className="mt-1.5 w-full rounded border border-border-muted bg-surface px-3 py-2 text-[13px] text-navy focus:border-navy focus:outline-none"
+              />
+              <span className="mt-1 block text-[11px] text-text-faint">
+                Indicative PPMP ABC: {peso(entry.abc ?? 0)}
+                {variance !== 0 ? ` · Adjustment: ${variance > 0 ? '+' : ''}${peso(variance)}` : ' · No change'}
+              </span>
+            </label>
+          </>
+        )}
+
+        {error && (
+          <p role="alert" className="text-xs text-danger">
+            {error}
+          </p>
+        )}
+
+        <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+          <Button variant="secondary" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button disabled={loading || saving || !appropriationId} onClick={submit}>
+            {saving ? 'Creating Final PPMP…' : 'Carry forward to Final APP'}
+          </Button>
+        </div>
+      </div>
+    </Modal>
+  )
+}
+
+function GppbSubmissionModal({ fiscalYear, onClose, onRecorded }) {
+  const [reference, setReference] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+
+  const submit = async () => {
+    setSaving(true)
+    setError('')
+    try {
+      const res = await appApi.recordGppbSubmission({ fiscalYear, reference })
+      onRecorded(res)
+      onClose()
+    } catch (err) {
+      setError(err.response?.data?.message ?? 'Could not record GPPB submission.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <Modal
+      title={`Record GPPB APP Submission — FY ${fiscalYear}`}
+      subtitle="RA 12009 IRR Sec. 7.7.5 (due on or before end of January)"
+      onClose={onClose}
+      size="sm"
+    >
+      <div className="flex flex-col gap-4">
+        <p className="text-xs leading-relaxed text-text-secondary">
+          Marks all currently approved FY {fiscalYear} Final APP lines that are awaiting GPPB submission as formally transmitted.
+        </p>
+        <label className="block text-xs font-medium text-text-secondary">
+          Transmittal / Portal Reference (optional)
+          <input
+            type="text"
+            value={reference}
+            onChange={(e) => setReference(e.target.value)}
+            placeholder="e.g., GPPB-2026-ROXAS-01"
+            className="mt-1.5 w-full rounded border border-border-muted bg-surface px-3 py-2 text-[13px] text-navy focus:border-navy focus:outline-none"
+          />
+        </label>
+        {error && <p role="alert" className="text-xs text-danger">{error}</p>}
+        <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+          <Button variant="secondary" onClick={onClose}>Cancel</Button>
+          <Button disabled={saving} onClick={submit}>{saving ? 'Recording…' : 'Record GPPB submission'}</Button>
+        </div>
+      </div>
+    </Modal>
+  )
+}
+
+function MarketScopingAppCard({ entry, canViewMs, canCreateMs, onOpenStudy, onCreateStudy, onOpenLinkModal }) {
+  const ms = entry?.marketScoping
+  const badge = READINESS_BADGE[ms?.readiness ?? 'missing'] ?? READINESS_BADGE.missing
+
+  return (
+    <Card
+      title="Market Scoping & Price Benchmark (RA 12009 Sec. 10)"
+      icon={Scale}
+      action={<Badge tone={badge.tone} dot>{badge.label}</Badge>}
+    >
+      {ms?.linked ? (
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
+            <div className="rounded border border-border-muted bg-sidebar/50 p-3">
+              <p className="text-[11px] font-medium tracking-[0.03em] text-text-faint uppercase">Study Reference</p>
+              <p className="mt-1 text-[13px] font-semibold text-navy">
+                {ms.referenceNo} <span className="font-normal text-text-faint">v{ms.version ?? 1}</span>
+              </p>
+              <p className="mt-0.5 text-xs text-text-secondary">
+                {MS_STATUS_LABELS[ms.status] ?? ms.status}
+              </p>
+            </div>
+            <div className="rounded border border-border-muted bg-sidebar/50 p-3">
+              <p className="text-[11px] font-medium tracking-[0.03em] text-text-faint uppercase">Market Median Total</p>
+              <p className="mt-1 text-[13px] font-semibold text-navy tabular-nums">
+                {ms.medianTotalPrice != null ? peso(ms.medianTotalPrice) : 'No observations'}
+              </p>
+              <p className="mt-0.5 text-xs text-text-faint">
+                {ms.comparableObservationCount ?? 0} comparable observation{ms.comparableObservationCount === 1 ? '' : 's'}
+              </p>
+            </div>
+            <div className="rounded border border-border-muted bg-sidebar/50 p-3">
+              <p className="text-[11px] font-medium tracking-[0.03em] text-text-faint uppercase">Proposed ABC vs Median</p>
+              <p className={`mt-1 text-[13px] font-semibold tabular-nums ${ms.abcAboveMedianWarning ? 'text-danger' : 'text-navy'}`}>
+                {ms.abcVsMedianDiff != null
+                  ? `${ms.abcVsMedianDiff >= 0 ? '+' : ''}${peso(ms.abcVsMedianDiff)} (${ms.abcVsMedianDiffPct ?? 0}%)`
+                  : 'N/A'}
+              </p>
+              <p className="mt-0.5 text-xs text-text-faint">
+                {ms.minTotalPrice != null && ms.maxTotalPrice != null
+                  ? `Range: ${peso(ms.minTotalPrice)} – ${peso(ms.maxTotalPrice)}`
+                  : 'Decision support benchmark'}
+              </p>
+            </div>
+            <div className="rounded border border-border-muted bg-sidebar/50 p-3">
+              <p className="text-[11px] font-medium tracking-[0.03em] text-text-faint uppercase">Market Suppliers</p>
+              <p className="mt-1 text-[13px] font-semibold text-navy tabular-nums">
+                {ms.suppliersCapableCount ?? 0} capable / {ms.suppliersIdentifiedCount ?? 0} identified
+              </p>
+              <p className="mt-0.5 text-xs text-text-faint">
+                {ms.validUntil ? `Valid until ${ms.validUntil}` : 'Research indicator only'}
+              </p>
+            </div>
+          </div>
+
+          {ms.warnings?.length > 0 && (
+            <div className="space-y-2">
+              {ms.warnings.map((w, idx) => (
+                <div
+                  key={`${w.code}-${idx}`}
+                  className={`flex items-start gap-2 rounded border px-3 py-2 text-xs ${
+                    w.severity === 'high'
+                      ? 'border-danger/25 bg-danger/10 text-danger'
+                      : w.severity === 'medium'
+                        ? 'border-warning/25 bg-warning/10 text-warning'
+                        : 'border-info/25 bg-info/10 text-text-secondary'
+                  }`}
+                >
+                  <AlertTriangle size={14} className="mt-0.5 shrink-0" />
+                  <span>{w.message}</span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="flex flex-wrap gap-2">
+            {canViewMs && (
+              <Button size="sm" variant="secondary" icon={ExternalLink} onClick={() => onOpenStudy(ms.studyId)}>
+                Open Study ({ms.referenceNo})
+              </Button>
+            )}
+            {canCreateMs && (
+              <Button size="sm" variant="ghost" icon={Link2} onClick={onOpenLinkModal}>
+                Change Linked Study
+              </Button>
+            )}
+          </div>
+        </div>
+      ) : (
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <p className="text-xs leading-relaxed text-text-secondary">
+            No Market Scoping Study is linked to this PPMP/APP entry yet. Preliminary market scoping supports
+            realistic technical specifications, ABC validation, and supplier availability checks without imposing a
+            rigid quotation count.
+          </p>
+          {canCreateMs && (
+            <div className="flex shrink-0 flex-wrap gap-2">
+              <Button size="sm" variant="secondary" icon={Link2} onClick={onOpenLinkModal}>
+                Link Existing Study
+              </Button>
+              <Button size="sm" icon={Plus} onClick={onCreateStudy}>
+                Start Scoping Study
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
+    </Card>
+  )
+}
+
 export default function AppEntries() {
+  const navigate = useNavigate()
+  const [searchParams, setSearchParams] = useSearchParams()
   const { fiscalYear, setFiscalYear } = useActionQueue()
   const { user } = useAuth()
   const permissions = usePermissions()
-  const [creating, setCreating] = useState(false)
+  const [creating, setCreating] = useState(null)
   const [editing, setEditing] = useState(null)
   const [recoveryDetail, setRecoveryDetail] = useState(null)
   const [returning, setReturning] = useState(null)
   const [committeeEntry, setCommitteeEntry] = useState(null)
+  const [linkingEntry, setLinkingEntry] = useState(null)
+  const [carryingForward, setCarryingForward] = useState(null)
+  const [gppbOpen, setGppbOpen] = useState(false)
+  const [traceAnchor, setTraceAnchor] = useState(null)
+  const [consolidatedStageFilter, setConsolidatedStageFilter] = useState('')
+  const [summary, setSummary] = useState(null)
+  const [contingency, setContingency] = useState(null)
+  const [summaryTick, setSummaryTick] = useState(0)
   const [message, setMessage] = useState('')
   const [actionError, setActionError] = useState('')
+
+  const rawTab = searchParams.get('tab')
+  const activeTab =
+    rawTab === 'ppmp' || rawTab === 'consolidated-app' || rawTab === 'all' ? rawTab : 'all'
+  const selectTab = (nextTab) => {
+    const next = new URLSearchParams(searchParams)
+    if (nextTab === 'all') next.delete('tab')
+    else next.set('tab', nextTab)
+    setConsolidatedStageFilter('')
+    setSearchParams(next, { replace: true })
+  }
 
   // State is only set from the promise callbacks, never synchronously in the
   // effect body — that would cascade renders.
@@ -657,9 +1193,20 @@ export default function AppEntries() {
   // Search, filter, sort and paging over the loaded set. Sorting the money and
   // the mode by their *displayed* value would sort "₱1,200,000" as text and put
   // it below "₱900" — so ABC sorts on the raw number and Mode on its label.
+  const baseParams = {
+    fiscalYear,
+    ...(activeTab === 'ppmp' ? { view: 'ppmp' } : {}),
+    ...(activeTab === 'consolidated-app'
+      ? {
+          view: 'consolidatedApp',
+          ...(consolidatedStageFilter ? { planStage: consolidatedStageFilter } : {}),
+        }
+      : {}),
+  }
+
   const table = useServerTable(appApi.fetchAppEntries, {
     urlKey: 'appEntries',
-    baseParams: { fiscalYear },
+    baseParams,
     searchKeys: ['projectTitle', 'implementingUnitCode', 'description', 'fundSource', 'accountCode'],
     filters: [
       {
@@ -680,14 +1227,74 @@ export default function AppEntries() {
       status: (entry) => APP_STATUS_LABELS[entry.status] ?? entry.status,
     },
   })
-  const { pageRows, paginationProps, refresh, loading } = table
+  const { pageRows, paginationProps, refresh: refreshTable, loading } = table
+  const refresh = () => {
+    refreshTable()
+    setSummaryTick((t) => t + 1)
+  }
+
+  useEffect(() => {
+    let cancelled = false
+    const summaryPromise = appApi.fetchAppSummary({ fiscalYear }).catch(() => null)
+    const contingencyPromise =
+      fiscalYear !== 'all' && (permissions.has('app.view') || permissions.has('app.consolidate'))
+        ? appApi.fetchContingencyStatus(Number(fiscalYear)).catch(() => null)
+        : Promise.resolve(null)
+
+    Promise.all([summaryPromise, contingencyPromise]).then(([sumRes, contRes]) => {
+      if (cancelled) return
+      setSummary(sumRes && typeof sumRes.ppmpCount === 'number' ? sumRes : null)
+      setContingency(contRes && typeof contRes.ceiling === 'number' ? contRes : null)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [fiscalYear, permissions, summaryTick])
 
   if (recoveryDetail) {
     return (
       <DashboardPage>
-        <PageHeader title={recoveryDetail.projectTitle} subtitle="Procurement plan details" actions={<Button variant="secondary" onClick={() => setRecoveryDetail(null)}>Back to procurement plans</Button>} />
+        <PageHeader
+          title={recoveryDetail.projectTitle}
+          subtitle="Procurement plan details"
+          actions={
+            <div className="flex flex-wrap items-center gap-2">
+              <InlineAiCopilot
+                scopeContext="appEntry"
+                entityId={recoveryDetail.id}
+                entityLabel={recoveryDetail.projectTitle}
+                fiscalYear={recoveryDetail.fiscalYear}
+                buttonLabel="AI Compliance Check"
+              />
+              <Button variant="secondary" onClick={() => setRecoveryDetail(null)}>
+                Back to procurement plans
+              </Button>
+            </div>
+          }
+        />
+        {permissions.has('app.view') && (
+          <MarketScopingAppCard
+            entry={recoveryDetail}
+            canViewMs={permissions.has('marketScoping.view')}
+            canCreateMs={permissions.has('marketScoping.create')}
+            onOpenStudy={(studyId) => navigate(`/market-scoping/${studyId}`)}
+            onCreateStudy={() => navigate(buildNewScopingUrl(recoveryDetail))}
+            onOpenLinkModal={() => setLinkingEntry(recoveryDetail)}
+          />
+        )}
         {permissions.has('app.view') && <ProcurementEvidence entryId={recoveryDetail.id} canEdit={canCreate} sourceFields={recoveryDetail.recoveryImport?.reviewedForm?.fields ?? recoveryDetail.recoveryImport?.sourceFields} />}
         {recoveryDetail.recoveryImport && <Card bodyClassName="p-5"><RecoveryProvenance recovery={recoveryDetail.recoveryImport} /></Card>}
+        {linkingEntry && (
+          <LinkMarketScopingModal
+            entry={linkingEntry}
+            onClose={() => setLinkingEntry(null)}
+            onLinked={() => {
+              setMessage('Market Scoping Study linked to this PPMP/APP line.')
+              setRecoveryDetail(null)
+              refresh()
+            }}
+          />
+        )}
       </DashboardPage>
     )
   }
@@ -698,15 +1305,16 @@ export default function AppEntries() {
     return (
       <DashboardPage>
         <EntryFormModal
-          title="New procurement plan line"
+          title={creating === 'indicative' ? 'New indicative PPMP line' : 'New procurement plan line'}
           defaultValues={{
             fiscalYear: fiscalYear === 'all' ? currentFiscalYear() : Number(fiscalYear),
-            planCycle: 'final',
+            planCycle: creating === 'indicative' ? 'indicative' : 'final',
             projectTitle: '',
             description: '',
             categoryDetails: '',
             category: '',
             aipEntryId: '',
+            budgetProposalLineId: '',
             appropriationId: '',
             abc: '',
             unit: '',
@@ -722,7 +1330,7 @@ export default function AppEntries() {
             justification: '',
             justificationStatus: '',
           }}
-          onClose={() => setCreating(false)}
+          onClose={() => setCreating(null)}
           onSubmit={async (values) => {
             await appApi.createAppEntry(values)
             refresh()
@@ -740,6 +1348,7 @@ export default function AppEntries() {
           defaultValues={{
             ...editing,
             aipEntryId: editing.aipEntryId ?? '',
+            budgetProposalLineId: editing.budgetProposalLineId ?? '',
             appropriationId: editing.appropriationId ?? '',
             description: editing.description ?? '',
             category: normalizeCategory(editing.category),
@@ -773,16 +1382,124 @@ export default function AppEntries() {
     <DashboardPage>
       <PageHeader
         title="Annual Procurement Plan"
-        subtitle="Prepare indicative lines before budget enactment, then final APP lines against enacted appropriations."
+        subtitle="Separate Office PPMP preparation (linked to Budget Proposals) from Consolidated Indicative and Final APP registers."
         actions={
           canCreate && (
-            <Button icon={Plus} onClick={() => setCreating(true)}>
-              NEW PLAN LINE
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button variant="secondary" onClick={() => setCreating('indicative')}>
+                NEW INDICATIVE PPMP
+              </Button>
+              <Button icon={Plus} onClick={() => setCreating('final')}>
+                NEW PLAN LINE
+              </Button>
+            </div>
           )
         }
       />
-      <FiscalYearFilter value={fiscalYear} onChange={(year) => { paginationProps.onPageChange(1); setFiscalYear(year) }} />
+
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div role="tablist" aria-label="PPMP and APP views" className="inline-flex rounded-lg border border-border-muted bg-sidebar p-1">
+          {[
+            { key: 'all', label: 'All Plans', count: summary ? summary.ppmpCount + summary.consolidatedAppCount : null },
+            { key: 'ppmp', label: 'Office PPMPs', count: summary?.ppmpCount ?? null },
+            { key: 'consolidated-app', label: 'Consolidated APP', count: summary?.consolidatedAppCount ?? null },
+          ].map((tabItem) => (
+            <button
+              key={tabItem.key}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === tabItem.key}
+              onClick={() => {
+                paginationProps.onPageChange(1)
+                selectTab(tabItem.key)
+              }}
+              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                activeTab === tabItem.key
+                  ? 'bg-surface text-navy shadow-sm'
+                  : 'text-text-secondary hover:text-navy'
+              }`}
+            >
+              {tabItem.label}
+              {tabItem.count != null && (
+                <span className="rounded-full bg-sidebar px-1.5 py-0.5 text-[10px] font-semibold text-navy">
+                  {tabItem.count}
+                </span>
+              )}
+            </button>
+          ))}
+        </div>
+
+        <FiscalYearFilter value={fiscalYear} onChange={(year) => { paginationProps.onPageChange(1); setFiscalYear(year) }} />
+      </div>
+
+      {summary && (
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <Card bodyClassName="p-3.5">
+            <p className="text-[11px] font-medium tracking-[0.03em] text-text-secondary uppercase">Office PPMPs</p>
+            <p className="mt-1 text-lg font-bold text-navy">{summary.ppmpCount} line(s)</p>
+            <p className="mt-0.5 text-xs text-text-faint">{peso(summary.ppmpTotalAbc)} total planned</p>
+          </Card>
+          <Card bodyClassName="p-3.5">
+            <p className="text-[11px] font-medium tracking-[0.03em] text-text-secondary uppercase">Indicative / Updated APP</p>
+            <p className="mt-1 text-lg font-bold text-navy">
+              {summary.indicativeAppCount + summary.updatedIndicativeAppCount} line(s)
+            </p>
+            <p className="mt-0.5 text-xs text-text-faint">
+              {summary.updatedIndicativeAppCount} EPA-ready · {summary.readyForCarryForwardCount} pending carry-forward
+            </p>
+          </Card>
+          <Card bodyClassName="p-3.5">
+            <p className="text-[11px] font-medium tracking-[0.03em] text-text-secondary uppercase">Final Consolidated APP</p>
+            <p className="mt-1 text-lg font-bold text-navy">{summary.finalAppCount} line(s)</p>
+            <p className="mt-0.5 text-xs text-text-faint">{peso(summary.consolidatedTotalAbc)} consolidated ABC</p>
+          </Card>
+          <Card bodyClassName="p-3.5">
+            <p className="text-[11px] font-medium tracking-[0.03em] text-text-secondary uppercase">GPPB &amp; Contingency</p>
+            <p className="mt-1 text-lg font-bold text-navy">{summary.gppbSubmittedCount} submitted</p>
+            <p className="mt-0.5 text-xs text-text-faint">
+              {contingency
+                ? `4% MOOE reserve: ${peso(contingency.programmed)} / ${peso(contingency.ceiling)}`
+                : 'Select a single FY for 4% reserve'}
+            </p>
+          </Card>
+        </div>
+      )}
+
+      {activeTab === 'consolidated-app' && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border-muted bg-sidebar/50 px-4 py-3">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="mr-1 text-[11px] font-medium tracking-[0.03em] text-text-secondary uppercase">Document Stage:</span>
+            {[
+              { value: '', label: 'All APP Stages' },
+              { value: 'indicativeApp', label: 'Indicative APP' },
+              { value: 'updatedIndicativeApp', label: 'Updated Indicative APP (EPA)' },
+              { value: 'finalApp', label: 'Final APP' },
+            ].map((stageOpt) => (
+              <button
+                key={stageOpt.value || 'all-app'}
+                type="button"
+                onClick={() => {
+                  paginationProps.onPageChange(1)
+                  setConsolidatedStageFilter(stageOpt.value)
+                }}
+                className={`rounded-full border px-2.5 py-1 text-xs font-medium ${
+                  consolidatedStageFilter === stageOpt.value
+                    ? 'border-navy bg-accent text-accent-fg'
+                    : 'border-border-muted bg-surface text-text-secondary hover:text-navy'
+                }`}
+              >
+                {stageOpt.label}
+              </button>
+            ))}
+          </div>
+
+          {permissions.has('app.consolidate') && fiscalYear !== 'all' && (
+            <Button size="sm" variant="secondary" icon={CheckCircle2} onClick={() => setGppbOpen(true)}>
+              Record GPPB Submission
+            </Button>
+          )}
+        </div>
+      )}
 
       <Card bodyClassName="p-4">
         <TableToolbar {...table.toolbarProps} searchPlaceholder="Search project, description, fund or account…" />
@@ -794,7 +1511,17 @@ export default function AppEntries() {
         </p>
       )}
 
-      <Card title="Procurement plan entries" icon={ClipboardList} bodyClassName="">
+      <Card
+        title={
+          activeTab === 'ppmp'
+            ? 'Office Project Procurement Management Plans (PPMPs)'
+            : activeTab === 'consolidated-app'
+              ? 'Consolidated Annual Procurement Plan (APP)'
+              : 'Procurement plan entries'
+        }
+        icon={ClipboardList}
+        bodyClassName=""
+      >
         {loading ? (
           <p className="px-4 py-8 text-center text-[13px] text-text-faint">Loading entries...</p>
         ) : table.failed ? (
@@ -817,6 +1544,7 @@ export default function AppEntries() {
                   <SortableTh {...table.sortProps('abc')}>ABC</SortableTh>
                   <Th>Mode</Th>
                   <SortableTh {...table.sortProps('targetStartQuarter')}>Schedule</SortableTh>
+                  <Th>Market scoping</Th>
                   <SortableTh {...table.sortProps('status')}>Status</SortableTh>
                   <Th>Actions</Th>
                 </tr>
@@ -832,6 +1560,19 @@ export default function AppEntries() {
                     <tr key={entry.id} className="border-t border-border-muted">
                       <td className="px-4 py-3 text-[13px] text-navy">
                         {entry.projectTitle}
+                        {entry.budgetProposalLine && (
+                          <p className="mt-0.5 text-[11px] text-text-faint">
+                            Proposal line: {entry.budgetProposalLine.title}
+                          </p>
+                        )}
+                        {entry.indicativeOrigin && (
+                          <p className="mt-0.5 text-[11px] text-info">
+                            From Indicative #{entry.indicativeOrigin.id}
+                            {entry.indicativeOrigin.abcVariance != null && entry.indicativeOrigin.abcVariance !== 0
+                              ? ` (${entry.indicativeOrigin.abcVariance > 0 ? '+' : ''}${peso(entry.indicativeOrigin.abcVariance)})`
+                              : ''}
+                          </p>
+                        )}
                         {entry.returnRemarks && (
                           <p className="mt-1 text-xs text-danger">Returned: {entry.returnRemarks}</p>
                         )}
@@ -848,6 +1589,39 @@ export default function AppEntries() {
                       <td className="px-4 py-3 text-[13px] whitespace-nowrap text-text-secondary">
                         {entry.targetStartQuarter ?? 'Pending'} → {entry.targetCompletionQuarter ?? 'Pending'}
                       </td>
+                      <td className="px-4 py-3 text-xs">
+                        {entry.marketScoping?.linked ? (
+                          <div className="space-y-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <Badge
+                                tone={READINESS_BADGE[entry.marketScoping.readiness]?.tone ?? 'neutral'}
+                                dot
+                              >
+                                {READINESS_BADGE[entry.marketScoping.readiness]?.label ?? entry.marketScoping.status}
+                              </Badge>
+                              {entry.marketScoping.warnings?.length > 0 && (
+                                <span
+                                  className="inline-flex items-center gap-0.5 text-[11px] font-medium text-warning"
+                                  title={entry.marketScoping.warnings.map((w) => w.message).join(' ')}
+                                >
+                                  <AlertTriangle size={11} />
+                                  {entry.marketScoping.warnings.length}
+                                </span>
+                              )}
+                            </div>
+                            <p className="font-mono text-[11px] text-navy">
+                              {entry.marketScoping.referenceNo} v{entry.marketScoping.version ?? 1}
+                            </p>
+                            {entry.marketScoping.medianTotalPrice != null && (
+                              <p className="text-[11px] text-text-faint tabular-nums">
+                                Median: {peso(entry.marketScoping.medianTotalPrice)}
+                              </p>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="text-[11px] text-text-faint">Not scoped</span>
+                        )}
+                      </td>
                       <td className="px-4 py-3">
                         {entry.fiscalYear === 2025 && entry.recoveryImport?.historicalAward
                           ? <><Badge tone="info">Awarded</Badge><p className="mt-1 text-xs text-text-secondary">Client reported</p></>
@@ -857,7 +1631,45 @@ export default function AppEntries() {
                       </td>
                       <td className="px-4 py-3 whitespace-nowrap">
                         <div className="flex w-max items-center gap-2">
+                          <Button
+                            size="table"
+                            variant="ghost"
+                            icon={GitCommitHorizontal}
+                            onClick={() => setTraceAnchor({ type: 'appEntry', id: entry.id, label: entry.projectTitle })}
+                          >
+                            Trace Flow
+                          </Button>
                           {(permissions.has('app.view') || entry.recoveryImport) && <Button size="table" variant="secondary" onClick={() => setRecoveryDetail(entry)}>View details</Button>}
+                          {canCreate &&
+                            entry.planCycle === 'indicative' &&
+                            ['pendingConsolidation', 'pendingBudgetCertification', 'pendingHopeApproval', 'approved', 'locked'].includes(entry.status) && (
+                              <Button
+                                size="table"
+                                variant="info"
+                                icon={ArrowRightCircle}
+                                onClick={() => setCarryingForward(entry)}
+                              >
+                                Carry forward
+                              </Button>
+                            )}
+                          {entry.marketScoping?.linked && permissions.has('marketScoping.view') && (
+                            <Button
+                              size="table"
+                              variant="info"
+                              onClick={() => navigate(`/market-scoping/${entry.marketScoping.studyId}`)}
+                            >
+                              Scoping
+                            </Button>
+                          )}
+                          {!entry.marketScoping?.linked && permissions.has('marketScoping.create') && entry.status !== 'cancelled' && (
+                            <Button
+                              size="table"
+                              variant="ghost"
+                              onClick={() => setLinkingEntry(entry)}
+                            >
+                              Link Scoping
+                            </Button>
+                          )}
                           {entry.editable && canCreate && (
                             <Button
                               size="table"
@@ -910,6 +1722,38 @@ export default function AppEntries() {
           onConfirm={(remarks) => runTransition(returning, 'return', remarks)}
         />
       )}
+      {linkingEntry && (
+        <LinkMarketScopingModal
+          entry={linkingEntry}
+          onClose={() => setLinkingEntry(null)}
+          onLinked={() => {
+            setMessage('Market Scoping Study linked to PPMP/APP line.')
+            refresh()
+          }}
+        />
+      )}
+      {carryingForward && (
+        <CarryForwardModal
+          entry={carryingForward}
+          onClose={() => setCarryingForward(null)}
+          onCarried={(createdFinal) => {
+            setMessage(`Carried forward Indicative PPMP #${carryingForward.id} into Final PPMP #${createdFinal.id}. Review and submit it for consolidation.`)
+            selectTab('ppmp')
+            refresh()
+          }}
+        />
+      )}
+      {gppbOpen && fiscalYear !== 'all' && (
+        <GppbSubmissionModal
+          fiscalYear={Number(fiscalYear)}
+          onClose={() => setGppbOpen(false)}
+          onRecorded={(res) => {
+            setMessage(`Recorded GPPB submission for ${res.lines} approved line(s). ${res.notice}`)
+            refresh()
+          }}
+        />
+      )}
+      <TraceabilityDrawer anchor={traceAnchor} onClose={() => setTraceAnchor(null)} />
     </DashboardPage>
   )
 }

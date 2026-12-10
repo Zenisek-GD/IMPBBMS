@@ -1,6 +1,7 @@
 import OptionalWorkflowInput from '../../components/ui/OptionalWorkflowInput'
-import { useEffect, useState, useCallback, useRef } from 'react'
-import { Plus, Landmark, Users, Trash2, AlertTriangle, Gavel, CalendarClock } from 'lucide-react'
+import { Fragment, useEffect, useState, useCallback, useRef } from 'react'
+import { Plus, Landmark, Users, Trash2, AlertTriangle, Gavel, CalendarClock, ChevronDown, ChevronRight, GitCommitHorizontal } from 'lucide-react'
+import TraceabilityDrawer from '../../components/procurement/TraceabilityDrawer'
 import * as budgetApi from '../../api/budgetPreparation'
 import {
   BUDGET_STAGES,
@@ -47,6 +48,7 @@ const inputClass =
 const emptyLine = () => ({
   title: '',
   aipEntryId: '',
+  divisionId: '',
   expenseClass: 'mooe',
   fund: 'generalFund',
   proposedAmount: '',
@@ -86,11 +88,12 @@ function ProposalForm({ budget, existing, onClose, onSaved }) {
   const permissions = usePermissions()
   const canChooseOffice = permissions.has('budget.prepareExecutive') && !existing
   const [departments, setDepartments] = useState([])
+  const [allOffices, setAllOffices] = useState([])
   const [departmentId, setDepartmentId] = useState(existing?.departmentId ?? user?.departmentId ?? '')
   const [aipEntries, setAipEntries] = useState([])
   const [lines, setLines] = useState(
     existing?.lines?.length
-      ? existing.lines.map((l) => ({ ...l, aipEntryId: l.aipEntryId ?? '' }))
+      ? existing.lines.map((l) => ({ ...l, aipEntryId: l.aipEntryId ?? '', divisionId: l.divisionId ?? '' }))
       : [emptyLine()]
   )
   const [justification, setJustification] = useState(existing?.justification ?? '')
@@ -101,13 +104,29 @@ function ProposalForm({ budget, existing, onClose, onSaved }) {
   const [saving, setSaving] = useState(false)
 
   useEffect(() => {
-    if (!canChooseOffice) return
     let cancelled = false
     fetchOfficeDirectory().then((rows) => {
-      if (!cancelled) setDepartments(rows.filter((office) => !budget.proposals.some((proposal) => proposal.departmentId === office.id)))
-    }).catch(() => { if (!cancelled) setError('Could not load the office directory.') })
+      if (cancelled) return
+      setAllOffices(rows)
+      if (canChooseOffice) {
+        setDepartments(
+          rows.filter(
+            (office) =>
+              office.unitType !== 'division' &&
+              !budget.proposals.some((proposal) => proposal.departmentId === office.id)
+          )
+        )
+      }
+    }).catch(() => { if (!cancelled && canChooseOffice) setError('Could not load the office directory.') })
     return () => { cancelled = true }
   }, [canChooseOffice, budget.proposals])
+
+  const childDivisions = allOffices.filter(
+    (office) =>
+      office.unitType === 'division' &&
+      Number(office.parentDepartmentId) === Number(departmentId) &&
+      office.status === 'active'
+  )
 
   useEffect(() => {
     let cancelled = false
@@ -159,6 +178,7 @@ function ProposalForm({ budget, existing, onClose, onSaved }) {
                     fund: line.fund ?? 'generalFund',
                     proposedAmount: Number(line.proposedAmount),
                     aipEntryId: line.aipEntryId ? Number(line.aipEntryId) : null,
+                    divisionId: line.divisionId ? Number(line.divisionId) : null,
                     papCode: line.papCode ?? '',
                     uacsCode: line.uacsCode ?? '',
                     remarks: line.remarks ?? '',
@@ -265,6 +285,21 @@ function ProposalForm({ budget, existing, onClose, onSaved }) {
                     </option>
                   ))}
                 </select>
+                {childDivisions.length > 0 && (
+                  <select
+                    aria-label="Target unit or division"
+                    value={line.divisionId ?? ''}
+                    onChange={(event) => updateLine(index, 'divisionId', event.target.value)}
+                    className="mt-2 min-h-11 w-full rounded border border-border-muted px-3 py-1.5 text-xs text-navy focus:border-navy focus:outline-none"
+                  >
+                    <option value="">Parent Department Central Pool</option>
+                    {childDivisions.map((div) => (
+                      <option key={div.id} value={div.id}>
+                        Division: {div.code} — {div.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
                 {line.expenseClass === 'capitalOutlay' && !line.aipEntryId && (
                   <p className="mt-1 text-[11px] text-warning">
                     A capital outlay request with no investment programme project behind it funds something the LGU
@@ -360,7 +395,14 @@ function AmountsForm({ proposal, field, title, onClose, onConfirm }) {
         <div className="flex flex-col gap-3">
           {proposal.lines.map((line) => (
             <div key={line.id} className="grid grid-cols-1 gap-2 sm:grid-cols-12 sm:items-center">
-              <span className="min-w-0 break-words text-[13px] text-navy sm:col-span-6">{line.title}</span>
+              <span className="min-w-0 break-words text-[13px] text-navy sm:col-span-6">
+                {line.title}
+                {line.divisionCode && (
+                  <span className="ml-2 inline-block rounded bg-info-soft px-1.5 py-0.5 text-[10px] font-medium text-navy">
+                    Div: {line.divisionCode}
+                  </span>
+                )}
+              </span>
               <span className="text-left text-xs text-text-faint sm:col-span-3 sm:text-right">
                 asked {peso(line.proposedAmount)}
               </span>
@@ -646,7 +688,16 @@ function ProceedingForm({ budget, proceeding, permissions, onClose, onSaved }) {
 // A municipality has one row here per office, so this list is as long as the
 // LGU's organisational chart. It was previously unsorted, unfiltered and
 // unpaged, which is workable at ten offices and not at forty.
-function ProposalsTable({ budget, permissions, canPropose, departmentId, working, run, setEditingProposal, setAmountsFor }) {
+function ProposalsTable({ budget, permissions, canPropose, departmentId, working, run, setEditingProposal, setAmountsFor, onTraceLine }) {
+  const [expandedIds, setExpandedIds] = useState(() => new Set())
+  const toggleExpand = (id) => {
+    setExpandedIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
   const table = useTableControls(budget.proposals, {
     searchKeys: ['departmentName', 'justification'],
     filters: [
@@ -704,15 +755,35 @@ function ProposalsTable({ budget, permissions, canPropose, departmentId, working
                 </td>
               </tr>
             ) : (
-              table.pageRows.map((proposal) => (
-                <tr key={proposal.id} className="border-t border-border-muted">
+              table.pageRows.map((proposal) => {
+                const lines = proposal.lines ?? []
+                const hasLines = lines.length > 0
+                const isExpanded = expandedIds.has(proposal.id)
+                return (
+                <Fragment key={proposal.id}>
+                <tr className="border-t border-border-muted">
                   <td className="px-3 py-2 text-[13px] text-navy">
-                    {proposal.departmentName}
-                    {proposal.exceedsCeiling && (
-                      <span className="ml-2">
-                        <Badge tone="warning">OVER CEILING</Badge>
+                    <div className="flex items-center gap-2">
+                      {hasLines && (
+                        <button
+                          type="button"
+                          onClick={() => toggleExpand(proposal.id)}
+                          aria-expanded={isExpanded}
+                          aria-label={isExpanded ? `Collapse lines for ${proposal.departmentName}` : `Expand lines for ${proposal.departmentName}`}
+                          className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded border border-border-muted bg-surface text-navy hover:bg-sidebar"
+                        >
+                          {isExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                        </button>
+                      )}
+                      <span>
+                        {proposal.departmentName}
+                        {proposal.exceedsCeiling && (
+                          <span className="ml-2">
+                            <Badge tone="warning">OVER CEILING</Badge>
+                          </span>
+                        )}
                       </span>
-                    )}
+                    </div>
                   </td>
                   <td className="px-3 py-2 text-[13px] whitespace-nowrap text-navy">
                     {peso(proposal.proposedTotal)}
@@ -786,7 +857,42 @@ function ProposalsTable({ budget, permissions, canPropose, departmentId, working
                     </div>
                   </td>
                 </tr>
-              ))
+                {hasLines && isExpanded && lines.map((line) => (
+                  <tr key={`${proposal.id}-line-${line.id}`} className="border-t border-border-muted/60 bg-sidebar/35">
+                    <td className="py-2 pl-10 pr-3 text-xs text-navy">
+                      <span className="font-medium">{line.title}</span>
+                      {line.divisionName && (
+                        <span className="ml-2 text-[11px] text-text-faint">· {line.divisionName}</span>
+                      )}
+                      {line.papCode && (
+                        <span className="ml-2 font-mono text-[10px] text-text-faint">{line.papCode}</span>
+                      )}
+                    </td>
+                    <td className="px-3 py-2 text-xs whitespace-nowrap text-navy">{peso(line.proposedAmount)}</td>
+                    <td className="px-3 py-2 text-xs whitespace-nowrap text-text-secondary">
+                      {line.recommendedAmount != null ? peso(line.recommendedAmount) : '—'}
+                    </td>
+                    <td className="px-3 py-2 text-xs whitespace-nowrap text-text-secondary">
+                      {line.finalAmount != null ? peso(line.finalAmount) : '—'}
+                    </td>
+                    <td className="px-3 py-2 text-[11px] text-text-faint">
+                      {line.expenseClass} · {line.fund}
+                    </td>
+                    <td className="px-3 py-2">
+                      <Button
+                        size="table"
+                        variant="ghost"
+                        icon={GitCommitHorizontal}
+                        onClick={() => onTraceLine(line)}
+                      >
+                        Trace Flow
+                      </Button>
+                    </td>
+                  </tr>
+                ))}
+                </Fragment>
+                )
+              })
             )}
           </tbody>
         </table>
@@ -805,6 +911,7 @@ export default function BudgetPreparation() {
   const running = useRef(false)
   const [budgets, setBudgets] = useState([])
   const [loadedYear, setLoadedYear] = useState(null)
+  const [traceAnchor, setTraceAnchor] = useState(null)
   const [options, setOptions] = useState({})
   const [loading, setLoading] = useState(true)
   const [refreshToken, setRefreshToken] = useState(0)
@@ -1048,6 +1155,7 @@ export default function BudgetPreparation() {
                 run={run}
                 setEditingProposal={setEditingProposal}
                 setAmountsFor={setAmountsFor}
+                onTraceLine={(line) => setTraceAnchor({ type: 'budgetProposalLine', id: line.id, label: line.title })}
               />
 
               {/* ── Proceedings ── */}
@@ -1102,6 +1210,7 @@ export default function BudgetPreparation() {
           onSaved={refresh}
         />
       )}
+      <TraceabilityDrawer anchor={traceAnchor} onClose={() => setTraceAnchor(null)} />
     </DashboardPage>
   )
 }

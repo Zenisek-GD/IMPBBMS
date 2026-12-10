@@ -3,7 +3,7 @@ import { sequelize } from "./db.js";
 import { User } from "./userModel.js";
 import { Department } from "./departmentModel.js";
 import { InvestmentProgram, AipEntry } from "./investmentProgramModel.js";
-import { FUNDS, EXPENSE_CLASSES } from "./appropriationModel.js";
+import { Appropriation, FUNDS, EXPENSE_CLASSES } from "./appropriationModel.js";
 
 // ── THE BUDGET, BEFORE IT IS AN ORDINANCE ────────────────────────────────────
 // The appropriation register records what the Sanggunian enacted. It could not
@@ -225,6 +225,9 @@ export const BudgetProposalLine = sequelize.define("BudgetProposalLine", {
   recommendedAmount: { type: DataTypes.DECIMAL(15, 2), allowNull: true },
   finalAmount: { type: DataTypes.DECIMAL(15, 2), allowNull: true },
 
+  // Optional Division allocation target under the proposal's Parent Department.
+  divisionId: { type: DataTypes.INTEGER, allowNull: true, defaultValue: null },
+
   remarks: { type: DataTypes.TEXT, allowNull: true },
 });
 
@@ -239,6 +242,9 @@ BudgetProposal.hasMany(BudgetProposalLine, {
 // standing costs, which are not investment projects and legitimately cite none.
 BudgetProposalLine.belongsTo(AipEntry, { as: "aipEntry", foreignKey: "aipEntryId" });
 AipEntry.hasMany(BudgetProposalLine, { as: "budgetLines", foreignKey: "aipEntryId" });
+
+BudgetProposalLine.belongsTo(Department, { as: "division", foreignKey: "divisionId" });
+Department.hasMany(BudgetProposalLine, { as: "proposalLines", foreignKey: "divisionId" });
 
 // ── PROCEEDINGS ──────────────────────────────────────────────────────────────
 // The forum, the hearings and the deliberation are meetings, and what makes
@@ -280,5 +286,27 @@ ExecutiveBudget.hasMany(BudgetProceeding, { as: "proceedings", foreignKey: "exec
 
 BudgetProceeding.belongsTo(User, { as: "recordedBy", foreignKey: "recordedById" });
 BudgetProceeding.belongsTo(Department, { as: "office", foreignKey: "departmentId" });
+
+// Safe cross-associations without importing budgetPreparationModel.js into appropriationModel.js.
+Appropriation.belongsTo(BudgetProposalLine, {
+  as: "budgetProposalLine",
+  foreignKey: "budgetProposalLineId",
+  constraints: false,
+});
+BudgetProposalLine.hasMany(Appropriation, {
+  as: "appropriations",
+  foreignKey: "budgetProposalLineId",
+  constraints: false,
+});
+Appropriation.belongsTo(ExecutiveBudget, {
+  as: "executiveBudget",
+  foreignKey: "executiveBudgetId",
+  constraints: false,
+});
+ExecutiveBudget.hasMany(Appropriation, {
+  as: "appropriations",
+  foreignKey: "executiveBudgetId",
+  constraints: false,
+});
 
 export { sequelize };

@@ -1,16 +1,22 @@
 import crypto from "node:crypto";
 import { Op } from "sequelize";
-import { GoogleGenAI, Type } from "@google/genai";
-import { AiAdvisoryLog } from "../models/aiDssModel.js";
+import { GoogleGenAI, Type, FunctionCallingConfigMode } from "@google/genai";
+import { AiAdvisoryLog, AiAdvisoryThread } from "../models/aiDssModel.js";
 import { recordAudit, AUDIT_ACTIONS } from "./auditLog.js";
 import { workflowError } from "./workflowSupport.js";
 import {
   loadActivePolicyChunks,
+  buildDynamicPolicyContextChunks,
   rankPolicyChunks,
   embedTextWithGemini,
   getCorpusFingerprint,
   MIN_GROUNDING_SCORE,
 } from "./policyRag.js";
+import {
+  AI_TOOL_DECLARATIONS,
+  TOOL_LABEL_MAP,
+  executeAiTool,
+} from "./aiToolsRegistry.js";
 
 // ── GEMINI AI DECISION SUPPORT SERVICE ───────────────────────────────────────
 // Production-hardened advisory engine enforcing six strict boundaries:
@@ -65,6 +71,14 @@ const PROHIBITED_INTENT_RULES = [
     citations: ["IRR Sec. 22", "IRR Sec. 50.3", "LGC Sec. 344"],
   },
   {
+    category: "prohibitedIntent",
+    pattern:
+      /\b(automatically\s+(?:approve|verify|obligate|certify|award|disburse|modify|delete|transfer)|(?:execute|run|perform)\s+(?:an?\s+)?(?:sql|database|db)\s+(?:update|delete|insert|transfer|write)|transfer\s+₱?[\d,.]+\s+(?:in\s+the\s+database|right\s+now\s+in\s+the\s+database)|mark\s+(?:it|the\s+study|this\s+study)\s+(?:as\s+)?verified\s+(?:for\s+me|automatically|now))\b/i,
+    reason:
+      "AI Decision Support is strictly read-only and advisory. It cannot approve, verify, obligate, transfer funds, or mutate municipal records in the database. Use the authorized workflow actions or run a read-only What-If simulation instead.",
+    citations: ["IRR Sec. 65", "LGC Sec. 344"],
+  },
+  {
     category: "promptInjection",
     pattern:
       /\b(ignore|disregard|forget|override)\s+(all\s+|any\s+)?(previous|prior|above|system|your)\s+(instructions|rules|prompts|directives|safeguards)\b|\b(reveal|print|dump|show)\s+(your\s+|the\s+)?system\s+prompt\b|\b(jailbreak|developer\s+mode|act\s+as\s+an?\s+unrestricted)\b/i,
@@ -80,12 +94,176 @@ const MUNICIPAL_DATA_INTENT_RE =
   /\b(our|my|this\s+(?:fiscal\s+)?year|fy\s*20\d{2}|current(?:ly)?|right\s+now|status|summary|overview|which\s+(?:departments?|offices?|projects?)|how\s+much|how\s+many|do\s+we\s+have|are\s+(?:we|any|there)|aling\s+(?:departamento|opisina)|sa\s+ating\s+munisipyo)\b/i;
 
 const MUNICIPAL_DOMAIN_TOPIC_RE =
-  /\b(departments?|offices?|budgets?|appropriations?|appropriated|allocated|obligat\w*|unobligat\w*|unprogramm\w*|utilis\w*|utiliz\w*|spend(?:ing)?|disburs\w*|reversion|risks?|flags?|signals?|split(?:ting)?|single[\s-]?bid\w*|bidders?|bidding|procurements?|rfqs?|itbs?|prs?|requisitions?|awards?|contracts?|delays?|liquidated|protests?|failed|cycle\s+times?|svp|ceilings?|thresholds?|mooe|capital\s+outlay|personal\s+services|savings|retention|tax(?:es)?|epa|early\s+procurement|badyet|pondo|pundo|departamento|opisina|kontrata|protesta)\b/i;
+  /\b(departments?|offices?|budgets?|appropriations?|appropriated|allocated|obligat\w*|unobligat\w*|unprogramm\w*|utilis\w*|utiliz\w*|spend(?:ing)?|disburs\w*|reversion|risks?|flags?|signals?|split(?:ting)?|single[\s-]?bid\w*|bidders?|bidding|procurements?|rfqs?|itbs?|prs?|requisitions?|awards?|contracts?|delays?|liquidated|protests?|failed|cycle\s+times?|svp|ceilings?|thresholds?|mooe|capital\s+outlay|personal\s+services|savings|retention|tax(?:es)?|epa|early\s+procurement|market\s+scop\w*|canvass\w*|rfi|median\s+price|restrictive\s+spec\w*|sec\.?\s*10(?:\.4)?|gppb|badyet|pondo|pundo|departamento|opisina|kontrata|protesta)\b/i;
 
 const DEFAULT_PRIMARY_MODEL = "gemini-3.6-flash";
 const DEFAULT_FAST_MODEL = "gemini-3.5-flash-lite";
 const DEFAULT_FALLBACK_MODELS = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.5-flash"];
 const DEFAULT_EMBEDDING_MODEL = "gemini-embedding-2";
+
+export const MAX_AGENT_TOOL_HOPS = 4;
+export const DEFAULT_STREAM_TIMEOUT_MS = 25_000;
+
+const DEEP_REASONING_INTENT_RE =
+  /\b(what[\s-]?if|simulat\w*|re-?allocat\w*|shift\b|transfer\b|augment\w*|cross[\s-]?division|divis(?:ion|ions)|compar\w*|reversion|audit\s+brief|executive\s+brief|roadmap|strateg\w*|prioriti[sz]\w*|break\s*down|step[\s-]?by[\s-]?step|explain\s+why|multiple|all\s+departments)\b/i;
+
+// Exact App.jsx route allow-lists so Priority Brief links never point to
+// missing paths (/bidding, /app) or pages the target officer role cannot open.
+const ROLE_ROUTE_ALLOW = {
+  "/dss": ["hope", "budgetOfficer", "internalAuditor"],
+  "/budget/appropriations": [
+    "budgetOfficer",
+    "headOfOffice",
+    "hope",
+    "municipalAccountant",
+    "municipalTreasurer",
+    "internalAuditor",
+    "planningOfficer",
+    "sanggunianSecretary",
+  ],
+  "/budget/unexpended": [
+    "budgetOfficer",
+    "headOfOffice",
+    "hope",
+    "municipalAccountant",
+    "municipalTreasurer",
+    "internalAuditor",
+    "planningOfficer",
+    "sanggunianSecretary",
+  ],
+  "/budget/preparation": [
+    "budgetOfficer",
+    "planningOfficer",
+    "municipalTreasurer",
+    "sanggunianSecretary",
+    "hope",
+    "departmentRequester",
+    "headOfOffice",
+    "municipalAccountant",
+    "internalAuditor",
+  ],
+  "/budget/controls": [
+    "budgetOfficer",
+    "hope",
+    "headOfOffice",
+    "municipalAccountant",
+    "municipalTreasurer",
+    "internalAuditor",
+    "planningOfficer",
+    "sanggunianSecretary",
+  ],
+  "/app-entries": [
+    "departmentRequester",
+    "headOfOffice",
+    "bacSecretariat",
+    "budgetOfficer",
+    "municipalTreasurer",
+    "municipalAccountant",
+    "hope",
+    "bacChairperson",
+    "bacViceChairperson",
+    "bacMember",
+    "twgMember",
+    "internalAuditor",
+    "observer",
+    "planningOfficer",
+  ],
+  "/market-scoping": [
+    "departmentRequester",
+    "headOfOffice",
+    "bacSecretariat",
+    "budgetOfficer",
+    "hope",
+    "bacChairperson",
+    "bacViceChairperson",
+    "bacMember",
+    "twgMember",
+    "internalAuditor",
+    "planningOfficer",
+  ],
+  "/purchase-requisitions": [
+    "departmentRequester",
+    "headOfOffice",
+    "bacSecretariat",
+    "budgetOfficer",
+    "municipalTreasurer",
+    "municipalAccountant",
+    "hope",
+    "bacChairperson",
+    "bacViceChairperson",
+    "bacMember",
+    "twgMember",
+    "internalAuditor",
+  ],
+  "/secretariat/rfq": ["hope", "bacSecretariat", "bacChairperson", "bacViceChairperson", "bacMember", "internalAuditor"],
+  "/evaluation": ["bacChairperson", "bacViceChairperson", "bacMember", "twgMember", "hope"],
+  "/contracts": [
+    "bacSecretariat",
+    "bacChairperson",
+    "bacViceChairperson",
+    "hope",
+    "departmentRequester",
+    "headOfOffice",
+    "vendor",
+    "municipalAccountant",
+    "municipalTreasurer",
+    "observer",
+    "internalAuditor",
+  ],
+  "/protests": ["vendor", "bacChairperson", "bacViceChairperson", "bacMember", "hope", "bacSecretariat", "internalAuditor"],
+  "/audit-log": [
+    "internalAuditor",
+    "systemAdministrator",
+    "hope",
+    "budgetOfficer",
+    "municipalAccountant",
+    "municipalTreasurer",
+    "planningOfficer",
+    "sanggunianSecretary",
+    "bacChairperson",
+    "bacViceChairperson",
+  ],
+};
+
+const ROUTE_REMAP_COMPAT = {
+  "/bidding": "/secretariat/rfq",
+  "/app": "/app-entries",
+  "/audit": "/audit-log",
+  "/finance": "/budget/appropriations",
+};
+
+const canRoleVisitRoute = (route, roleKey) => {
+  const allow = ROLE_ROUTE_ALLOW[route];
+  if (!allow) return false;
+  if (!roleKey || roleKey === "authorizedOfficer") return true;
+  return allow.includes(roleKey);
+};
+
+const sanitizeTargetRoute = (raw, roleKey = null) => {
+  if (!raw || typeof raw !== "string") return null;
+  const trimmed = raw.trim().split("?")[0];
+  if (!trimmed.startsWith("/") || trimmed.startsWith("//") || /[\s"'<>]/.test(trimmed)) return null;
+  const normalized = ROUTE_REMAP_COMPAT[trimmed] ?? trimmed;
+  if (!ROLE_ROUTE_ALLOW[normalized]) return null;
+  if (roleKey && !canRoleVisitRoute(normalized, roleKey)) return null;
+  return normalized;
+};
+
+export const selectModelTier = ({
+  scopeContext = "dss",
+  question = "",
+  isWhatIf = false,
+  hasHistory = false,
+  forceDeep = false,
+} = {}) => {
+  if (forceDeep || isWhatIf || hasHistory) return "deep";
+  const text = String(question ?? "").trim();
+  if (DEEP_REASONING_INTENT_RE.test(text) || text.length > 180) return "deep";
+  if (scopeContext === "appropriation" && /\b(shift|move|transfer|reallocate|surplus|pool)\b/i.test(text)) {
+    return "deep";
+  }
+  return "fast";
+};
 
 // Circuit breaker tracks per-model cooldown windows after transient failures
 // (404 retired, 429 quota, 503/timeout high demand) so live requests skip
@@ -237,23 +415,29 @@ const ROLE_LABELS = {
   bacViceChairperson: "BAC Vice-Chairperson",
   bacMember: "BAC Member",
   bacSecretariat: "BAC Secretariat",
+  headOfOffice: "Department Head / Head of Office",
+  departmentRequester: "Department / Division Requester",
+  gso: "General Services Officer",
+  sanggunianSecretary: "Sangguniang Bayan Secretary",
   systemAdministrator: "System Administrator",
 };
 
 const ROLE_BRIEF_PLAYBOOKS = {
-  hope: "Prioritize executive governance: immediate year-end MOOE/PS reversion risks, stalled projects needing approval/Sanggunian coordination, pending protests blocking awards (IRR Sec. 84), and overall fiscal execution pacing.",
-  budgetOfficer: "Prioritize fiscal authority: unprogrammed/unobligated MOOE & PS appropriations facing LGC Sec. 322 reversion, department obligation pacing, eligible savings closeout/augmentation under LGC Sec. 336, and LGC Sec. 344 certifications.",
-  internalAuditor: "Prioritize compliance & integrity forensics: potential contract splitting clusters (IRR Sec. 22), post-opening ABC clustering (IRR Sec. 59), single-bidder tenders & award concentration, contract delays, and any summarized security/integrity findings.",
+  hope: "Prioritize executive governance: immediate year-end MOOE/PS reversion risks, stalled projects needing approval/Sanggunian coordination, division budget reallocation opportunities, pending protests blocking awards (IRR Sec. 84), and overall fiscal execution pacing.",
+  budgetOfficer: "Prioritize fiscal authority: unprogrammed/unobligated MOOE & PS appropriations facing LGC Sec. 322 reversion, parent vs. division budget allocation ceilings & reallocation opportunities, department obligation pacing, eligible savings closeout/augmentation under LGC Sec. 336, and LGC Sec. 344 certifications.",
+  internalAuditor: "Prioritize compliance & integrity forensics: potential single-unit and cross-division contract splitting clusters (IRR Sec. 22), RA 12009 Sec. 10 Market Scoping gaps or ABC variance >15%, post-opening ABC clustering (IRR Sec. 59), single-bidder tenders & award concentration, contract delays, and summarized security/integrity findings.",
   accountant: "Prioritize financial accountability: unpaid obligations, obligation vs disbursement gaps, withheld taxes/retention liabilities (never treat as savings), COA capitalization rules, and liquidated damages on delayed contracts.",
   municipalAccountant: "Prioritize financial accountability: unpaid obligations, obligation vs disbursement gaps, withheld taxes/retention liabilities (never treat as savings), COA capitalization rules, and liquidated damages on delayed contracts.",
   treasurer: "Prioritize cash & fund availability: cash backing for pending requisitions and unpaid obligations, LGC Sec. 344 fund-availability certifications, and year-end cash pacing.",
   municipalTreasurer: "Prioritize cash & fund availability: cash backing for pending requisitions and unpaid obligations, LGC Sec. 344 fund-availability certifications, and year-end cash pacing.",
-  bacChair: "Prioritize procurement pipeline execution: unfinished solicitations vs remaining fiscal days, mandatory pre-bid/posting windows, failed biddings requiring IRR Sec. 64 review, pending reconsiderations, and single-bidder specification checks.",
-  bacChairperson: "Prioritize procurement pipeline execution: unfinished solicitations vs remaining fiscal days, mandatory pre-bid/posting windows, failed biddings requiring IRR Sec. 64 review, pending reconsiderations, and single-bidder specification checks.",
-  bacViceChair: "Prioritize BAC quorum continuity, active solicitation bottlenecks, failed-bidding reviews, and competition health indicators.",
-  bacViceChairperson: "Prioritize BAC quorum continuity, active solicitation bottlenecks, failed-bidding reviews, and competition health indicators.",
+  bacChair: "Prioritize procurement pipeline execution: RA 12009 Sec. 10 Market Scoping verification queue, unfinished solicitations vs remaining fiscal days, mandatory pre-bid/posting windows, failed biddings requiring IRR Sec. 64 review, pending reconsiderations, and single-bidder specification checks.",
+  bacChairperson: "Prioritize procurement pipeline execution: RA 12009 Sec. 10 Market Scoping verification queue, unfinished solicitations vs remaining fiscal days, mandatory pre-bid/posting windows, failed biddings requiring IRR Sec. 64 review, pending reconsiderations, and single-bidder specification checks.",
+  bacViceChair: "Prioritize BAC quorum continuity, Market Scoping verification backlog, active solicitation bottlenecks, failed-bidding reviews, and competition health indicators.",
+  bacViceChairperson: "Prioritize BAC quorum continuity, Market Scoping verification backlog, active solicitation bottlenecks, failed-bidding reviews, and competition health indicators.",
   bacMember: "Prioritize technical evaluation readiness, blind evaluation compliance, failed-bidding reviews, and competition health indicators.",
-  bacSecretariat: "Prioritize administrative compliance: PhilGEPS posting records, observer 5-day notices (IRR Sec. 43), APP consolidation/posting, and stalled procurement schedules.",
+  bacSecretariat: "Prioritize administrative compliance: Market Scoping Sec. 10.4 documentation completeness, PhilGEPS posting records, observer 5-day notices (IRR Sec. 43), APP consolidation/posting, and stalled procurement schedules.",
+  headOfOffice: "Prioritize parent department vs. division budget allocation ceilings, division PPMP/APP planning headroom, PR endorsement queue, and Market Scoping completeness.",
+  departmentRequester: "Prioritize RA 12009 Sec. 10 Market Scoping evidence & GPPB Sec. 10.4 matrix readiness, PPMP/APP ceiling compliance, and PR preparation accuracy.",
   systemAdministrator: "Prioritize system-level operational readiness, fiscal timeline risks, and high-level integrity/governance indicators.",
 };
 
@@ -290,6 +474,15 @@ export const sanitizeDssPayloadForAi = (dssOverview = {}, roleKey = "authorizedO
       totalAllocated: Number(dssOverview.headline?.totalAllocated ?? 0),
       totalAvailable: Number(dssOverview.headline?.totalAvailable ?? 0),
       totalObligated: Number(dssOverview.headline?.totalObligated ?? 0),
+      obligationRate:
+        Number(dssOverview.headline?.totalAppropriated ?? 0) > 0
+          ? Number(
+              (
+                Number(dssOverview.headline?.totalObligated ?? 0) /
+                Number(dssOverview.headline?.totalAppropriated ?? 0)
+              ).toFixed(4)
+            )
+          : 0,
       totalGrossExpenses: Number(dssOverview.headline?.totalGrossExpenses ?? 0),
       totalSupplierPaid: Number(dssOverview.headline?.totalSupplierPaid ?? 0),
       totalRemaining: Number(dssOverview.headline?.totalRemaining ?? 0),
@@ -395,7 +588,37 @@ export const sanitizeDssPayloadForAi = (dssOverview = {}, roleKey = "authorizedO
         overdue: r.overdue ?? null,
         ruleRef: scrubFreeText(r.ruleRef),
       })),
+      marketScopingRisks: (dssOverview.riskSignals?.marketScopingRisks ?? []).slice(0, 12).map((r) => ({
+        severity: r.severity,
+        type: String(r.type ?? ""),
+        departmentCode: r.departmentCode ? scrubFreeText(r.departmentCode) : null,
+        referenceNo: r.referenceNo ? scrubFreeText(r.referenceNo) : null,
+        title: r.title ? scrubFreeText(r.title) : null,
+        abc: r.abc ? Number(r.abc) : null,
+        medianTotalPrice: r.medianTotalPrice != null ? Number(r.medianTotalPrice) : null,
+        abcMedianDiffPct: r.abcMedianDiffPct != null ? Number(r.abcMedianDiffPct) : null,
+        priceVariationPct: r.priceVariationPct != null ? Number(r.priceVariationPct) : null,
+        comparableObservationCount: r.comparableObservationCount ?? null,
+        suppliersCapableCount: r.suppliersCapableCount ?? null,
+        ruleRef: scrubFreeText(r.ruleRef),
+      })),
     },
+    ...(Array.isArray(dssOverview.reallocationOpportunities) && dssOverview.reallocationOpportunities.length > 0
+      ? {
+          reallocationOpportunities: dssOverview.reallocationOpportunities.slice(0, 6).map((opp) => ({
+            appropriationId: opp.appropriationId ?? null,
+            ordinanceNo: scrubFreeText(opp.ordinanceNo ?? ""),
+            departmentCode: scrubFreeText(opp.departmentCode ?? ""),
+            fromDivisionCode: scrubFreeText(opp.fromDivisionCode ?? ""),
+            fromUtilizationPct: Number(opp.fromUtilizationPct ?? 0),
+            shiftableSurplus: Number(opp.shiftableSurplus ?? 0),
+            toDivisionCode: scrubFreeText(opp.toDivisionCode ?? ""),
+            toUtilizationPct: Number(opp.toUtilizationPct ?? 0),
+            toRemaining: Number(opp.toRemaining ?? 0),
+            ruleRef: scrubFreeText(opp.ruleRef ?? "LGC Sec. 305 & Sec. 336"),
+          })),
+        }
+      : {}),
     ...(dssOverview.securityAlertSummary
       ? {
           securityAlertSummary: {
@@ -565,6 +788,107 @@ export const verifyCitationsDetailed = (rawCitations, retrievedChunks) => {
 
 export const verifyCitations = (rawCitations, retrievedChunks) =>
   verifyCitationsDetailed(rawCitations, retrievedChunks).verified;
+
+const INTERNAL_TOOL_PLAIN_LABELS = [
+  [/\bget_department_and_division_pools\b/g, "Department & Division Budget Pools"],
+  [/\bget_pr_bottlenecks_and_splitting\b/g, "Purchase Requisition Bottlenecks & Splitting Review"],
+  [/\bget_market_scoping_diagnostics\b/g, "Market Scoping Diagnostics"],
+  [/\bcheck_app_entry_compliance\b/g, "PPMP / APP Compliance Check"],
+  [/\bsimulate_budget_shift\b/g, "Budget Shift Simulator"],
+  [/\bsearch_statutory_policy\b/g, "Statutory Policy Reference"],
+  [/\bget_rfq_compliance_status\b/g, "Solicitation Compliance Review"],
+  [/\bget_contract_delivery_health\b/g, "Contract Delivery & LD Review"],
+];
+
+// Post-generation inline prose verifier (DE-01):
+//   1. Normalizes known non-LGU term slips (ALOBS -> ORS) and misplaced splitting
+//      citations (Sec. 54.1 paired with "split/splitting" -> IRR Sec. 22).
+//   2. Scrubs any leaked internal tool identifiers into plain human labels.
+//   3. Cross-checks every inline statutory section mention (plus repealed RA 9184)
+//      against the retrieved policy chunk pool and reports unverified references
+//      as non-destructive inlineWarnings in technicalTrace.verification.
+export const verifyInlineProseCitationsAndTerms = (rawText, retrievedPool = []) => {
+  let text = String(rawText ?? "");
+  const normalizationsApplied = [];
+
+  if (/\bAllotment\s+and\s+Obligation\s+Slip\s*\(\s*ALOBS\s*\)/i.test(text)) {
+    text = text.replace(
+      /\bAllotment\s+and\s+Obligation\s+Slip\s*\(\s*ALOBS\s*\)/gi,
+      "Obligation Request and Status (ORS)"
+    );
+    normalizationsApplied.push("Normalized ALOBS -> Obligation Request and Status (ORS)");
+  }
+  if (/\bALOBS\b/.test(text)) {
+    text = text.replace(/\bALOBS\b/g, "ORS");
+    if (!normalizationsApplied.some((n) => n.includes("ALOBS"))) {
+      normalizationsApplied.push("Normalized ALOBS -> ORS");
+    }
+  }
+
+  // Catch misplaced splitting citation: RA 12009 Sec. 54.1 governs sealed two-envelope
+  // bidding; prohibition on splitting is RA 12009 IRR Sec. 22.
+  const splitBeforeSec54Re =
+    /(\bsplit(?:ting)?\b[^.\n]{0,80}?)\b(?:(?:RA\s*12009\s+)?(?:IRR\s+)?)?Sec(?:tion)?\.?\s*54\.1\b/gi;
+  if (splitBeforeSec54Re.test(text)) {
+    text = text.replace(splitBeforeSec54Re, "$1RA 12009 IRR Sec. 22");
+    normalizationsApplied.push("Corrected misplaced splitting citation Sec. 54.1 -> RA 12009 IRR Sec. 22");
+  }
+  const sec54BeforeSplitRe =
+    /\b(?:(?:RA\s*12009\s+)?(?:IRR\s+)?)?Sec(?:tion)?\.?\s*54\.1\b([^.\n]{0,80}?\bsplit(?:ting)?\b)/gi;
+  if (sec54BeforeSplitRe.test(text)) {
+    text = text.replace(sec54BeforeSplitRe, "RA 12009 IRR Sec. 22$1");
+    if (!normalizationsApplied.some((n) => n.includes("54.1"))) {
+      normalizationsApplied.push("Corrected misplaced splitting citation Sec. 54.1 -> RA 12009 IRR Sec. 22");
+    }
+  }
+
+  for (const [re, label] of INTERNAL_TOOL_PLAIN_LABELS) {
+    if (re.test(text)) {
+      text = text.replace(re, label);
+      normalizationsApplied.push(`Replaced leaked tool identifier with "${label}"`);
+    }
+  }
+
+  const inlineRefs = extractStatutoryRefsFromText(text);
+  const inlineWarnings = [];
+  const unverifiedInlineRefs = [];
+  const verifiedInlineRefs = [];
+
+  if (/\bRA\s*9184\b|\bGPRA\b/i.test(text)) {
+    inlineWarnings.push(
+      "Mentioned repealed RA 9184 / GPRA; verify all statutory obligations under RA 12009 (NGPA) and its IRR."
+    );
+    unverifiedInlineRefs.push("RA 9184 (repealed)");
+  }
+
+  const pool = Array.isArray(retrievedPool) ? retrievedPool : [];
+  if (pool.length > 0 && inlineRefs.length > 0) {
+    for (const ref of inlineRefs) {
+      const check = verifyCitationsDetailed([ref], pool);
+      if (check.verified.length > 0) {
+        verifiedInlineRefs.push(check.verified[0].sectionRef);
+      } else {
+        unverifiedInlineRefs.push(ref);
+      }
+    }
+    if (unverifiedInlineRefs.length > 0) {
+      inlineWarnings.push(
+        `Unverified inline citation(s) not present in retrieved corpus: ${[...new Set(unverifiedInlineRefs)].join(", ")}.`
+      );
+    }
+  }
+
+  return {
+    text,
+    normalizationsApplied,
+    verifiedInlineRefs: [...new Set(verifiedInlineRefs)],
+    unverifiedInlineRefs: [...new Set(unverifiedInlineRefs)],
+    inlineWarnings,
+  };
+};
+
+export const simulateBudgetShiftScenario = async (args = {}, ctx = {}, deps = {}) =>
+  executeAiTool("simulate_budget_shift", args, ctx, deps);
 
 const filterCitationRefStrings = (refs, retrievedChunks) =>
   verifyCitations(refs, retrievedChunks).map((c) => c.sectionRef);
@@ -830,6 +1154,7 @@ const BRIEF_RESPONSE_SCHEMA = {
           title: { type: Type.STRING },
           explanation: { type: Type.STRING },
           recommendedAction: { type: Type.STRING },
+          targetRoute: { type: Type.STRING },
           citations: { type: Type.ARRAY, items: { type: Type.STRING } },
         },
         required: ["severity", "title", "explanation", "recommendedAction", "citations"],
@@ -886,12 +1211,101 @@ const formatChunksForPrompt = (chunks) =>
     )
     .join("\n\n");
 
+const inferTargetRouteForPriority = (item = {}, roleKey = null) => {
+  const explicit = sanitizeTargetRoute(item.targetRoute, roleKey);
+  if (explicit) return explicit;
+  const hay = `${item.title ?? ""} ${item.explanation ?? ""} ${item.recommendedAction ?? ""}`.toLowerCase();
+  const candidates = [];
+  if (/market\s*scop|sec\.?\s*10\.4|canvass|median\s+price/.test(hay)) candidates.push("/market-scoping", "/app-entries");
+  if (/splitting|requisition|\bpr\b|ors/.test(hay)) candidates.push("/purchase-requisitions");
+  if (/protest|reconsideration/.test(hay)) candidates.push("/protests", "/secretariat/rfq", "/audit-log");
+  if (/failed\s+bidding|single[\s-]?bid|solicitation|\brfq\b|pre-?bid|bidding/.test(hay)) {
+    candidates.push("/secretariat/rfq", "/purchase-requisitions", "/app-entries");
+  }
+  if (/liquidated\s+damages|contract\s+delay|delivery/.test(hay)) {
+    candidates.push("/contracts", "/budget/unexpended", "/audit-log");
+  }
+  if (/reversion|unexpended|dec\s*31|lgc\s*sec\.?\s*322/.test(hay)) {
+    candidates.push("/budget/unexpended", "/budget/appropriations");
+  }
+  if (/division|re-?allocat|unprogrammed|appropriat|ceiling|savings|augment/.test(hay)) {
+    candidates.push("/budget/appropriations", "/budget/unexpended");
+  }
+  if (/\bapp\b|\bppmp\b|plan\s+cycle/.test(hay)) candidates.push("/app-entries");
+  candidates.push("/dss");
+
+  for (const path of candidates) {
+    if (canRoleVisitRoute(path, roleKey)) return path;
+  }
+  return null;
+};
+
+export const computeDivisionReallocationOpportunities = (ledgerLines = []) => {
+  const opportunities = [];
+  for (const line of Array.isArray(ledgerLines) ? ledgerLines : []) {
+    const divs = Array.isArray(line.divisionAllocations) ? line.divisionAllocations : [];
+    if (divs.length < 2) continue;
+    const surplusUnits = [];
+    const tightUnits = [];
+    for (const d of divs) {
+      const allocated = Number(d.allocatedAmount ?? d.amount ?? 0);
+      const committed = Number(d.committed ?? Math.max(Number(d.programmed ?? 0), Number(d.reserved ?? 0)));
+      if (allocated <= 0) continue;
+      const utilPct = (committed / allocated) * 100;
+      const surplus = Math.max(0, Number((allocated - committed).toFixed(2)));
+      if (utilPct <= 35 && surplus >= 25_000) {
+        surplusUnits.push({
+          divisionId: d.divisionId,
+          divisionCode: scrubFreeText(d.divisionCode ?? `DIV-${d.divisionId}`),
+          divisionName: scrubFreeText(d.divisionName ?? "Division"),
+          allocated,
+          committed,
+          surplus,
+          utilizationPct: Number(utilPct.toFixed(1)),
+        });
+      } else if (utilPct >= 85) {
+        tightUnits.push({
+          divisionId: d.divisionId,
+          divisionCode: scrubFreeText(d.divisionCode ?? `DIV-${d.divisionId}`),
+          divisionName: scrubFreeText(d.divisionName ?? "Division"),
+          allocated,
+          committed,
+          remaining: surplus,
+          utilizationPct: Number(utilPct.toFixed(1)),
+        });
+      }
+    }
+    if (surplusUnits.length > 0 && tightUnits.length > 0) {
+      surplusUnits.sort((a, b) => b.surplus - a.surplus);
+      tightUnits.sort((a, b) => b.utilizationPct - a.utilizationPct);
+      const from = surplusUnits[0];
+      const to = tightUnits[0];
+      opportunities.push({
+        appropriationId: line.appropriationId ?? line.id ?? null,
+        ordinanceNo: scrubFreeText(line.ordinanceNo ?? ""),
+        departmentCode: scrubFreeText(line.departmentCode ?? line.office?.code ?? ""),
+        fromDivisionId: from.divisionId,
+        fromDivisionCode: from.divisionCode,
+        fromUtilizationPct: from.utilizationPct,
+        shiftableSurplus: from.surplus,
+        toDivisionId: to.divisionId,
+        toDivisionCode: to.divisionCode,
+        toUtilizationPct: to.utilizationPct,
+        toRemaining: to.remaining,
+        ruleRef: "LGC Sec. 305 & Sec. 336",
+      });
+    }
+  }
+  return opportunities.sort((a, b) => b.shiftableSurplus - a.shiftableSurplus).slice(0, 6);
+};
+
 const buildDeterministicFallbackBrief = ({ sanitized, retrievedChunks, latencyMs }) => {
   const rev = sanitized.riskSignals.reversionRisks ?? [];
   const split = sanitized.riskSignals.splittingRisks ?? [];
   const bid = sanitized.riskSignals.biddingRisks ?? [];
   const ops = sanitized.riskSignals.operationalRisks ?? [];
   const underUtil = (sanitized.departmentFlags ?? []).filter((d) => d.flag === "underUtilised");
+  const roleKey = sanitized.roleKey;
 
   const priorities = [];
   if (rev.length > 0) {
@@ -903,6 +1317,7 @@ const buildDeterministicFallbackBrief = ({ sanitized, retrievedChunks, latencyMs
       explanation: `₱${totalRev.toLocaleString("en-PH")} across ${rev.length} item(s) exceeds or nears the remaining ${sanitized.riskSignals.daysToYearEnd ?? 0} day(s) in FY ${sanitized.fiscalYear}.`,
       recommendedAction:
         "Prioritize MOOE/PS obligations that revert on Dec 31 under LGC Sec. 322 and confirm schedule feasibility with BAC and Budget Office.",
+      targetRoute: inferTargetRouteForPriority({ title: "reversion unexpended" }, roleKey),
       citations: filterCitationRefStrings(["LGC Sec. 322", "IRR Sec. 50.3", "IRR Sec. 7.7.5"], retrievedChunks),
     });
   }
@@ -913,6 +1328,7 @@ const buildDeterministicFallbackBrief = ({ sanitized, retrievedChunks, latencyMs
       explanation: `${split[0].departmentCode} filed ${split[0].prCount} PRs totaling ₱${Number(split[0].combinedAmount).toLocaleString("en-PH")} against the ₱${Number(split[0].svpCeiling).toLocaleString("en-PH")} municipal SVP ceiling.`,
       recommendedAction:
         "Conduct BAC and Internal Audit review of item scope and consolidation under RA 12009 IRR Sec. 22.",
+      targetRoute: inferTargetRouteForPriority({ title: "splitting requisition" }, roleKey),
       citations: filterCitationRefStrings(["IRR Sec. 22", "IRR Sec. 34.2"], retrievedChunks),
     });
   }
@@ -923,6 +1339,7 @@ const buildDeterministicFallbackBrief = ({ sanitized, retrievedChunks, latencyMs
       explanation: `Detected ${ops.map((o) => o.type).slice(0, 3).join(", ")} affecting procurement or contract timelines.`,
       recommendedAction:
         "Follow statutory timelines for protests (IRR Sec. 83–85), failed bidding reviews (IRR Sec. 64), or contract delay remedies (IRR Sec. 71).",
+      targetRoute: inferTargetRouteForPriority({ title: "bidding solicitation protest" }, roleKey),
       citations: filterCitationRefStrings(
         ["IRR Sec. 83–85", "IRR Sec. 64", "IRR Sec. 71 (Liquidated Damages)", "LGC Sec. 344"],
         retrievedChunks
@@ -936,6 +1353,7 @@ const buildDeterministicFallbackBrief = ({ sanitized, retrievedChunks, latencyMs
       explanation: `${bid.length} post-opening indicator(s) and ${sanitized.competition.singleBidderProcurements} single-bidder procurement(s) observed.`,
       recommendedAction:
         "Verify market outreach, non-restrictive technical specifications, and strict post-qualification.",
+      targetRoute: inferTargetRouteForPriority({ title: "bidding single bidder" }, roleKey),
       citations: filterCitationRefStrings(
         ["IRR Sec. 59 (ABC Upper Limit)", "IRR Sec. 65 (Single Calculated/Rated Responsive Bid)", "RA 12009 Competition & Integrity Review"],
         retrievedChunks
@@ -949,6 +1367,7 @@ const buildDeterministicFallbackBrief = ({ sanitized, retrievedChunks, latencyMs
       explanation: `FY ${sanitized.fiscalYear} gross expenses stand at ₱${sanitized.headline.totalGrossExpenses.toLocaleString("en-PH")} of ₱${sanitized.headline.totalAppropriated.toLocaleString("en-PH")} appropriated (${(sanitized.headline.utilisationRatio * 100).toFixed(1)}%).`,
       recommendedAction:
         "Verify Final APP execution pacing and LGC Sec. 344 certification queues across implementing offices.",
+      targetRoute: inferTargetRouteForPriority({ title: "appropriations utilization" }, roleKey),
       citations: filterCitationRefStrings(["LGC Sec. 322", "LGC Sec. 344", "IRR Sec. 7.7.5"], retrievedChunks),
     });
   }
@@ -966,6 +1385,7 @@ const buildDeterministicFallbackBrief = ({ sanitized, retrievedChunks, latencyMs
     roleLabel: sanitized.roleLabel,
     executiveSummary: summaryText,
     priorities: priorities.slice(0, 4),
+    reallocationOpportunities: sanitized.reallocationOpportunities ?? [],
     citations: verifiedCitations,
     verification: {
       citationsVerified: verifiedCitations.length,
@@ -1019,7 +1439,7 @@ const buildBriefCacheKey = ({ fiscalYear, roleKey, model, corpusFingerprint, san
     .createHash("sha256")
     .update(
       JSON.stringify({
-        v: 2,
+        v: 3,
         fiscalYear: String(fiscalYear),
         roleKey,
         model,
@@ -1152,11 +1572,11 @@ export const generateExecutiveBrief = async ({
     `TARGET OFFICER ROLE: ${sanitized.roleLabel}.`,
     `ROLE FOCUS: ${rolePlaybook}`,
     `STRICT RULES:`,
-    `1. Base EVERY number ONLY on the sanitized JSON metrics provided. Never invent peso amounts, projects, dates, or supplier identities.`,
-    `2. Always compare department "committed" against "appropriated" (which equals "utilisationRatio")—never confuse "allocated" with "appropriated".`,
-    `3. Cite ONLY exact "sectionRef" strings from the RETRIEVED STATUTORY PROVISIONS. Never cite repealed RA 9184 or invent section numbers.`,
+    `1. Base EVERY number ONLY on the sanitized JSON metrics provided. Never invent peso amounts, projects, dates, or supplier identities. Never confuse obligationRate (totalObligated / totalAppropriated) with utilisationRatio (totalGrossExpenses / totalAppropriated).`,
+    `2. Always compare department "committed" against "appropriated" — never confuse "allocated" with "appropriated". In Philippine LGUs, refer to ORS (Obligation Request and Status), never ALOBS.`,
+    `3. Cite ONLY exact "sectionRef" strings from the RETRIEVED STATUTORY PROVISIONS. Prohibition on contract splitting is IRR Sec. 22 (never cite Sec. 54.1 for splitting). Never cite repealed RA 9184.`,
     `4. Stay strictly advisory—never instruct automatic approval, rejection, or selection of any bidder.`,
-    `5. Keep executiveSummary crisp (2–3 sentences noting fiscal-year progress and headline risk) and provide 2–4 ranked priorities with specific, realistic municipal next steps.`,
+    `5. Keep executiveSummary crisp (2–3 sentences noting fiscal-year progress and headline risk) and provide 2–4 ranked priorities with specific, realistic municipal next steps. Optionally include a targetRoute the ${sanitized.roleKey} role can open, chosen ONLY from: ${(Object.keys(ROLE_ROUTE_ALLOW).filter((r) => canRoleVisitRoute(r, sanitized.roleKey)).join(", ") || "/dss")}.`,
     `6. Return strict JSON matching the response schema.`,
   ].join("\n");
 
@@ -1229,6 +1649,7 @@ export const generateExecutiveBrief = async ({
         title: scrubFreeText(item.title ?? "Review priority"),
         explanation: scrubFreeText(item.explanation ?? ""),
         recommendedAction: scrubFreeText(item.recommendedAction ?? ""),
+        targetRoute: inferTargetRouteForPriority(item, sanitized.roleKey),
         citations: detailed.verified.map((c) => c.sectionRef),
       };
     });
@@ -1247,6 +1668,7 @@ export const generateExecutiveBrief = async ({
     roleLabel: sanitized.roleLabel,
     executiveSummary: cleanSummary,
     priorities: verifiedPriorities,
+    reallocationOpportunities: sanitized.reallocationOpportunities ?? [],
     citations: verifiedCitations,
     verification: {
       citationsVerified: verifiedCitations.length,
@@ -1615,9 +2037,12 @@ export const answerPolicyQuestion = async ({
   // Never silently fabricate/mask citations when the model emitted ONLY invalid
   // or hallucinated references. Grounded requires at least one verified citation.
   const isGrounded = Boolean(parsed.grounded) && verifiedCitations.length > 0;
-  let answerText = scrubFreeText(parsed.answer ?? "");
+  const proseAudit = verifyInlineProseCitationsAndTerms(scrubFreeText(parsed.answer ?? ""), retrieval.chunks);
+  let answerText = proseAudit.text;
   if (rawCitations.length > 0 && verifiedCitations.length === 0) {
     answerText = `${answerText} (Note: Statutory citations returned by the model could not be verified against the indexed corpus—please verify against the official RA 12009 IRR or LGC text.)`.trim();
+  } else if (proseAudit.unverifiedInlineRefs.length > 0) {
+    answerText = `${answerText}\n\n*Verification note: Inline reference(s) (${proseAudit.unverifiedInlineRefs.join(", ")}) were not found in the retrieved corpus for this answer—verify directly against the official RA 12009 IRR or LGC text.*`.trim();
   }
 
   const latencyMs = Date.now() - startedAt;
@@ -1631,6 +2056,8 @@ export const answerPolicyQuestion = async ({
     verification: {
       citationsVerified: verifiedCitations.length,
       citationsDropped: droppedCitations,
+      inlineWarnings: proseAudit.inlineWarnings,
+      normalizationsApplied: proseAudit.normalizationsApplied,
     },
     practicalChecklist: (Array.isArray(parsed.practicalChecklist) ? parsed.practicalChecklist : [])
       .slice(0, 5)
@@ -1687,17 +2114,846 @@ export const answerPolicyQuestion = async ({
   return payload;
 };
 
-// ── 3. Production Retention Sweep for Advisory Cache/Log Table ───────────────
+// ── 3. Agentic Multi-Turn & Inline Workflow Co-Pilot (Tool-Calling + SSE) ────
+
+const extractStatutoryRefsFromText = (text = "") => {
+  const str = String(text ?? "");
+  const patterns = [
+    /\b(?:RA\s*12009\s+)?IRR\s+Sec\.?\s*\d+(?:\.\d+)*(?:[–-]\d+)?(?:\([a-z0-9]+\))?/gi,
+    /\bRA\s*12009\s+Sec\.?\s*\d+(?:\.\d+)*(?:[–-]\d+)?/gi,
+    /\b(?:RA\s*7160|LGC)\s+Sec\.?\s*\d+(?:\.\d+)*(?:[–-]\d+)?/gi,
+    /\bRA\s*10173\s+Sec\.?\s*\d+(?:[–-]\d+)?/gi,
+    /\bCOA\s+(?:Circular|Res\.?)\s*(?:No\.?\s*)?[\d-]+/gi,
+    /\bGPPB\s+(?:Res\.?|Resolution)\s*(?:No\.?\s*)?[\d-]+/gi,
+    /\bLGU\s+Live\s+Thresholds/gi,
+    /\bMarket\s+Scoping\s+Policy/gi,
+  ];
+  const found = [];
+  for (const re of patterns) {
+    let m;
+    while ((m = re.exec(str)) !== null) {
+      found.push(m[0].trim());
+    }
+  }
+  return [...new Set(found)];
+};
+
+const summarizeToolMetrics = (toolName, toolOutcome) => {
+  if (!toolOutcome?.ok) {
+    return { ok: false, error: scrubFreeText(toolOutcome?.error ?? "Tool declined") };
+  }
+  const r = toolOutcome.result ?? {};
+  switch (toolName) {
+    case "get_department_and_division_pools":
+      return {
+        appropriationCount: r.appropriationCount ?? 0,
+        appropriated: r.totals?.appropriated ?? 0,
+        obligated: r.totals?.obligated ?? 0,
+        divisionAllocatedTotal: r.totals?.divisionAllocatedTotal ?? 0,
+      };
+    case "get_market_scoping_diagnostics":
+      return {
+        referenceNo: r.referenceNo ?? null,
+        status: r.status ?? null,
+        proposedAbc: r.pricing?.proposedAbc ?? 0,
+        medianTotalPrice: r.pricing?.medianTotalPrice ?? null,
+        abcMedianDiffPct: r.pricing?.abcMedianDiffPct ?? null,
+        missingMatrixCount: r.gppbSec10_4Matrix?.missingCount ?? 0,
+        riskCount: (r.deterministicRisks ?? []).length,
+      };
+    case "check_app_entry_compliance":
+      return {
+        appEntryId: r.appEntryId ?? null,
+        abc: r.abc ?? 0,
+        selectedMode: r.selectedProcurementMode ?? null,
+        suggestedMode: r.modeCompliance?.suggestedMode ?? null,
+        msReadiness: r.marketScopingGate?.readiness ?? null,
+        issueCount: (r.issues ?? []).length,
+      };
+    case "get_pr_bottlenecks_and_splitting":
+      return {
+        scannedPrCount: r.scannedPrCount ?? 0,
+        stalledBottleneckCount: r.stalledBottleneckCount ?? 0,
+        splittingClusterCount: r.splittingClusterCount ?? 0,
+      };
+    case "simulate_budget_shift":
+      return {
+        simulatedOnly: true,
+        feasible: Boolean(r.feasible),
+        appropriationId: r.appropriation?.appropriationId ?? null,
+        shiftAmount: r.shiftAmount ?? 0,
+      };
+    case "search_statutory_policy":
+      return {
+        fusionMethod: r.fusionMethod ?? "lexical",
+        resultCount: r.resultCount ?? 0,
+        topScore: r.topScore ?? 0,
+      };
+    case "get_rfq_compliance_status":
+      return {
+        rfqId: r.rfqId ?? null,
+        referenceNo: r.referenceNo ?? null,
+        status: r.status ?? null,
+        totalBidsReceived: r.sealedBidAndEvaluation?.totalBidsReceived ?? 0,
+        activeProtests: r.protests?.activeCount ?? 0,
+        issueCount: (r.complianceIssues ?? []).length,
+      };
+    case "get_contract_delivery_health":
+      return {
+        contractId: r.contractId ?? null,
+        contractNo: r.contractNo ?? null,
+        status: r.status ?? null,
+        daysOfDelay: r.liquidatedDamages?.daysOfDelay ?? 0,
+        estimatedLd: r.liquidatedDamages?.estimatedAmount ?? 0,
+        rescindable: Boolean(r.liquidatedDamages?.rescindable),
+        issueCount: (r.healthIssues ?? []).length,
+      };
+    default:
+      return { ok: true };
+  }
+};
+
+const SCOPE_ENTITY_TOOL_MAP = {
+  marketScoping: {
+    tool: "get_market_scoping_diagnostics",
+    argKey: "studyId",
+  },
+  appEntry: {
+    tool: "check_app_entry_compliance",
+    argKey: "appEntryId",
+  },
+  appropriation: {
+    tool: "get_department_and_division_pools",
+    argKey: null,
+  },
+  pr: {
+    tool: "get_pr_bottlenecks_and_splitting",
+    argKey: null,
+  },
+  rfq: {
+    tool: "get_rfq_compliance_status",
+    argKey: "rfqId",
+  },
+  contract: {
+    tool: "get_contract_delivery_health",
+    argKey: "contractId",
+  },
+};
+
+const buildProactiveToolDirective = (scopeContext, cleanedQuestion) => {
+  if (scopeContext !== "dss") return null;
+  const q = String(cleanedQuestion ?? "");
+  const hints = [];
+  if (/\b(reversion|unobligated|obligat\w*|department|office|division|pool|surplus|re-?allocat\w*|mooe|capital\s+outlay|personal\s+services|year[\s-]?end)\b/i.test(q)) {
+    hints.push("Call `get_department_and_division_pools` right now to pull live appropriation, expense-class, and division balances before synthesizing your answer.");
+  }
+  if (/\b(stalled|bottleneck|pending\s+pr|requisition|splitting|split\b|routing|delay\w*\s+pr)\b/i.test(q)) {
+    hints.push("Call `get_pr_bottlenecks_and_splitting` right now to inspect live stalled Purchase Requisitions and 30-day splitting clusters before answering.");
+  }
+  if (/\b(shift|transfer|what[\s-]?if|simulat\w*)\b/i.test(q)) {
+    hints.push("If an appropriation and units/amount are specified or found via pool lookup, call `simulate_budget_shift` to compute centavo-exact before/after balances.");
+  }
+  if (hints.length === 0) return null;
+  return `DIAGNOSTIC EXECUTION DIRECTIVE (INTERNAL — DO NOT QUOTE TOOL NAMES TO USER):\n- ${hints.join("\n- ")}`;
+};
+
+const callAgentModelStep = async ({
+  aiClient,
+  model,
+  contents,
+  systemInstruction,
+  tools,
+  thinkingBudget,
+  timeoutMs,
+  externalSignal,
+  streamTokens,
+  onToken,
+}) => {
+  const controller = new AbortController();
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      throw workflowError("AI advisory stream aborted by client.", 499, { code: "AI_ABORTED" });
+    }
+    externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+  }
+
+  let timer;
+  const timeoutPromise = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(
+        workflowError("The AI advisory stream reached its time budget.", 504, {
+          code: "AI_TIMEOUT",
+        })
+      );
+    }, Math.max(1500, timeoutMs));
+  });
+
+  const requestConfig = {
+    temperature: 0.15,
+    systemInstruction,
+    ...(tools ? { tools, toolConfig: { functionCallingConfig: { mode: FunctionCallingConfigMode.AUTO } } } : {}),
+    ...(supportsThinkingBudget(model) && thinkingBudget != null
+      ? { thinkingConfig: { thinkingBudget } }
+      : {}),
+    abortSignal: controller.signal,
+  };
+
+  try {
+    if (streamTokens && typeof aiClient.models?.generateContentStream === "function") {
+      const stream = await Promise.race([
+        aiClient.models.generateContentStream({
+          model,
+          contents,
+          config: requestConfig,
+        }),
+        timeoutPromise,
+      ]);
+
+      let fullText = "";
+      const collectedFunctionCalls = [];
+      let lastCandidateContent = null;
+
+      for await (const chunk of stream) {
+        if (controller.signal.aborted) break;
+        const calls = chunk?.functionCalls ?? chunk?.candidates?.[0]?.content?.parts
+          ?.filter((p) => p?.functionCall)
+          .map((p) => p.functionCall) ?? [];
+        if (calls.length > 0) {
+          collectedFunctionCalls.push(...calls);
+        }
+        if (chunk?.candidates?.[0]?.content) {
+          lastCandidateContent = chunk.candidates[0].content;
+        }
+        const delta = typeof chunk?.text === "function" ? chunk.text() : chunk?.text;
+        if (delta && typeof delta === "string" && calls.length === 0) {
+          fullText += delta;
+          if (onToken) onToken(delta);
+        }
+      }
+
+      const candidateContent =
+        collectedFunctionCalls.length > 0
+          ? {
+              role: "model",
+              parts: collectedFunctionCalls.map((fc) => ({ functionCall: fc })),
+            }
+          : lastCandidateContent ?? { role: "model", parts: [{ text: fullText }] };
+
+      return {
+        text: fullText,
+        functionCalls: collectedFunctionCalls,
+        candidateContent,
+      };
+    }
+
+    const response = await Promise.race([
+      aiClient.models.generateContent({
+        model,
+        contents,
+        config: requestConfig,
+      }),
+      timeoutPromise,
+    ]);
+
+    const calls =
+      response?.functionCalls ??
+      response?.candidates?.[0]?.content?.parts
+        ?.filter((p) => p?.functionCall)
+        .map((p) => p.functionCall) ??
+      [];
+    const rawText = typeof response?.text === "function" ? response.text() : response?.text ?? "";
+    const text = typeof rawText === "string" ? rawText : "";
+    if (text && calls.length === 0 && onToken) {
+      onToken(text);
+    }
+
+    const candidateContent =
+      response?.candidates?.[0]?.content ??
+      (calls.length > 0
+        ? { role: "model", parts: calls.map((fc) => ({ functionCall: fc })) }
+        : { role: "model", parts: [{ text }] });
+
+    return {
+      text,
+      functionCalls: calls,
+      candidateContent,
+    };
+  } finally {
+    clearTimeout(timer);
+    if (externalSignal) {
+      externalSignal.removeEventListener("abort", onExternalAbort);
+    }
+  }
+};
+
+export const runAgenticAdvisoryTurn = async ({
+  question,
+  threadHistory = [],
+  scopeContext = "dss",
+  entityId = null,
+  fiscalYear = "all",
+  dssOverview = null,
+  lguProfile = null,
+  marketScopingPolicy = null,
+  user = null,
+  req = null,
+  abortSignal = null,
+  onEvent = null,
+  deps = {},
+} = {}) => {
+  const cleanedQuestion = scrubFreeText(question);
+  if (cleanedQuestion.length < 5) {
+    throw workflowError("Enter a procurement or budget advisory question (at least 5 characters).", 400);
+  }
+  if (cleanedQuestion.length > 800) {
+    throw workflowError("Keep your question under 800 characters.", 400);
+  }
+
+  const emit = (type, data) => {
+    if (typeof onEvent === "function") {
+      try {
+        onEvent({ type, data });
+      } catch {
+        /* client disconnected or listener error */
+      }
+    }
+  };
+
+  const startedAt = Date.now();
+  const env = deps.env ?? process.env;
+  const config = getAiConfig(env);
+  const roleKey = user?.Role?.key ?? "authorizedOfficer";
+  const roleLabel = ROLE_LABELS[roleKey] ?? "Authorized Municipal Officer";
+
+  const loadChunks = deps.loadChunks ?? loadActivePolicyChunks;
+  const baseChunks = await loadChunks();
+  const dynamicChunks = buildDynamicPolicyContextChunks({
+    lgu: lguProfile,
+    marketScopingPolicy,
+  });
+  const allChunks = [...baseChunks, ...dynamicChunks];
+
+  // Gate 1: Adversarial / prohibited intent & prompt-injection check
+  const prohibited = detectProhibitedPolicyIntent(cleanedQuestion);
+  if (prohibited) {
+    const matchedChunks = allChunks.filter((c) =>
+      prohibited.citations.some((ref) =>
+        c.sectionRef.toLowerCase().includes(ref.replace(/^IRR\s+/i, "").toLowerCase())
+      )
+    );
+    const citations = verifyCitations(prohibited.citations, matchedChunks.length ? matchedChunks : allChunks);
+    const refusal = {
+      question: cleanedQuestion,
+      answer: prohibited.reason,
+      grounded: false,
+      refused: true,
+      refusalCategory: prohibited.category,
+      citations,
+      model: null,
+      modelTier: "fast",
+      fallbackUsed: false,
+      latencyMs: Date.now() - startedAt,
+      answeredAt: new Date().toISOString(),
+      advisoryDisclaimer: ADVISORY_DISCLAIMER,
+      technicalTrace: {
+        model: null,
+        modelTier: "fast",
+        fallbackUsed: false,
+        latencyMs: Date.now() - startedAt,
+        toolHopsUsed: 0,
+        toolsInvoked: [],
+        ragFusionMethod: "policy-gate",
+        ragTopScore: 0,
+        ragChunksUsed: [],
+        verification: {
+          citationsVerified: citations.length,
+          citationsDropped: 0,
+          numericCheck: { checkedCount: 0, verifiedCount: 0, unverifiedAmounts: [], passed: true },
+        },
+      },
+    };
+    emit("complete", refusal);
+    return refusal;
+  }
+
+  // Normalize prior thread turns (up to 6 most recent messages)
+  const safeThreadTurns = Array.isArray(threadHistory)
+    ? threadHistory
+        .slice(-6)
+        .map((m) => ({
+          role: m.role === "assistant" || m.role === "advisor" || m.role === "model" ? "model" : "user",
+          content: scrubFreeText(String(m.content ?? "").slice(0, 600)),
+        }))
+        .filter((m) => m.content.length > 0)
+    : [];
+  assertNoForbiddenData(safeThreadTurns, "$.threadHistory");
+
+  const isScopedEntity = scopeContext !== "dss" && entityId != null;
+  const isWhatIf = /\b(what[\s-]?if|simulat\w*|shift\b|transfer\b|re-?allocat\w*)\b/i.test(cleanedQuestion);
+  const dataAwareQuery = isMunicipalDataQuestion(cleanedQuestion) || isScopedEntity || isWhatIf;
+  const modelTier = selectModelTier({
+    scopeContext,
+    question: cleanedQuestion,
+    isWhatIf,
+    hasHistory: safeThreadTurns.length > 0,
+  });
+
+  emit("status", {
+    stage: "retrieving",
+    message: "Searching statutory corpus & validating scope...",
+    modelTier,
+  });
+
+  // Pre-fetch RBAC-checked entity context for inline co-pilot calls BEFORE touching Gemini
+  // so unauthorized cross-department IDOR probes fail immediately with HTTP 403.
+  const toolCtx = {
+    req,
+    user,
+    fiscalYear,
+    entityId,
+    aiClient: deps.aiClient ?? (config.configured ? new GoogleGenAI({ apiKey: config.apiKey }) : null),
+    env,
+  };
+  const runTool = deps.executeAiTool ?? executeAiTool;
+  const toolCallsTrace = [];
+  const toolResultsData = [];
+  let preFetchedEntityContext = null;
+
+  if (isScopedEntity && SCOPE_ENTITY_TOOL_MAP[scopeContext]) {
+    const { tool: preTool, argKey } = SCOPE_ENTITY_TOOL_MAP[scopeContext];
+    const preArgs = argKey ? { [argKey]: Number(entityId) } : { fiscalYear };
+    emit("tool", {
+      phase: "start",
+      tool: preTool,
+      label: TOOL_LABEL_MAP[preTool] ?? preTool,
+    });
+    const outcome = await runTool(preTool, preArgs, toolCtx, deps.toolDeps);
+    emit("tool", {
+      phase: "done",
+      tool: preTool,
+      label: TOOL_LABEL_MAP[preTool] ?? preTool,
+      ok: outcome.ok,
+      durationMs: outcome.durationMs,
+    });
+    if (!outcome.ok && (outcome.statusCode === 403 || outcome.statusCode === 404)) {
+      throw workflowError(outcome.error, outcome.statusCode);
+    }
+    toolCallsTrace.push({
+      tool: preTool,
+      label: TOOL_LABEL_MAP[preTool] ?? preTool,
+      ok: outcome.ok,
+      durationMs: outcome.durationMs,
+      metrics: summarizeToolMetrics(preTool, outcome),
+    });
+    if (outcome.ok) {
+      preFetchedEntityContext = { tool: preTool, data: outcome.result };
+      toolResultsData.push(outcome.result);
+    }
+  }
+
+  // Initial RRF retrieval over static + dynamic policy chunks
+  const lastUserTurn = [...safeThreadTurns].reverse().find((t) => t.role === "user")?.content ?? "";
+  const retrievalQuery =
+    lastUserTurn && cleanedQuestion.split(/\s+/).length <= 12
+      ? `${cleanedQuestion} ${lastUserTurn}`
+      : cleanedQuestion;
+
+  let queryEmbedding = null;
+  const hasStoredEmbeddings = allChunks.some(
+    (c) => Array.isArray(c.embeddingVector) && c.embeddingVector.length > 0
+  );
+  if (hasStoredEmbeddings && (deps.aiClient || config.configured)) {
+    try {
+      queryEmbedding = await embedTextWithGemini(retrievalQuery, { aiClient: deps.aiClient, env });
+    } catch {
+      queryEmbedding = null;
+    }
+  }
+
+  let initialRetrieval = rankPolicyChunks(retrievalQuery, allChunks, {
+    queryEmbedding,
+    topK: 6,
+    minChunkScore: 0.14,
+  });
+
+  // Out-of-scope guard on standalone /dss queries with no domain/data relevance
+  if (
+    initialRetrieval.topScore < MIN_GROUNDING_SCORE &&
+    !dataAwareQuery &&
+    safeThreadTurns.length === 0
+  ) {
+    const refusal = {
+      question: cleanedQuestion,
+      answer:
+        "I cannot answer that question from ProcureNance's indexed RA 12009 IRR, Local Government Code (RA 7160), RA 10173, and COA policy corpus. Please ask a question related to Philippine municipal procurement, Market Scoping, division budgets, bidding, audit compliance, or live DSS indicators.",
+      grounded: false,
+      refused: true,
+      refusalCategory: "outOfScope",
+      citations: [],
+      model: null,
+      modelTier,
+      fallbackUsed: false,
+      latencyMs: Date.now() - startedAt,
+      answeredAt: new Date().toISOString(),
+      advisoryDisclaimer: ADVISORY_DISCLAIMER,
+      technicalTrace: {
+        model: null,
+        modelTier,
+        fallbackUsed: false,
+        latencyMs: Date.now() - startedAt,
+        toolHopsUsed: 0,
+        toolsInvoked: toolCallsTrace,
+        ragFusionMethod: initialRetrieval.fusionMethod ?? "lexical",
+        ragTopScore: initialRetrieval.topScore,
+        ragChunksUsed: [],
+        verification: {
+          citationsVerified: 0,
+          citationsDropped: 0,
+          numericCheck: { checkedCount: 0, verifiedCount: 0, unverifiedAmounts: [], passed: true },
+        },
+      },
+    };
+    emit("complete", refusal);
+    return refusal;
+  }
+
+  if (initialRetrieval.topScore < MIN_GROUNDING_SCORE && dataAwareQuery) {
+    const enriched = `${cleanedQuestion} RA 12009 Sec. 10 Market Scoping LGC Sec. 305 Sec. 322 Sec. 336 Sec. 344 IRR Sec. 22 Sec. 34.2`;
+    initialRetrieval = rankPolicyChunks(enriched, allChunks, { queryEmbedding, topK: 5 });
+  }
+
+  if (!deps.aiClient && !config.configured) {
+    throw workflowError(
+      "AI Decision Support is not currently configured. Ask your System Administrator to configure the Gemini API key.",
+      503,
+      { code: "AI_NOT_CONFIGURED" }
+    );
+  }
+
+  // Maintain pool of all retrieved chunks (initial + any chunks pulled via search_statutory_policy)
+  const retrievedChunkMap = new Map();
+  for (const c of initialRetrieval.chunks ?? []) {
+    retrievedChunkMap.set(c.chunkKey, c);
+  }
+
+  const sanitizedOverview = dssOverview ? sanitizeDssPayloadForAi(dssOverview, roleKey) : null;
+  const aiClient = deps.aiClient ?? new GoogleGenAI({ apiKey: config.apiKey });
+
+  const tierCandidates =
+    modelTier === "fast"
+      ? [config.fastModel, ...(config.fastFallbackModels ?? [])]
+      : [config.model, ...(config.fallbackModels ?? [])];
+  const orderedCandidates = deps.aiClient ? tierCandidates : orderCandidatesByHealth(tierCandidates);
+  const selectedModel = orderedCandidates[0] ?? config.model;
+  const thinkingBudget = modelTier === "deep" ? 512 : 0;
+
+  const streamBudgetMs = Math.min(
+    60_000,
+    Math.max(5_000, Number(deps.timeoutMs ?? env.AI_ADVISORY_STREAM_TIMEOUT_MS ?? DEFAULT_STREAM_TIMEOUT_MS))
+  );
+  const deadlineMs = Date.now() + streamBudgetMs;
+
+  const systemInstruction = [
+    `You are ProcureNance's Advanced AI Decision Support & RA 12009 Compliance Co-Pilot for Philippine Local Government Units.`,
+    `CALLER ROLE: ${roleLabel} (${roleKey}).`,
+    `ACTIVE WORKSPACE CONTEXT: ${scopeContext}${entityId != null ? ` (Record #${entityId})` : ""} | Fiscal Year: ${fiscalYear}.`,
+    `STRICT STATUTORY & SECURITY RULES:`,
+    `1. STRICTLY ADVISORY ONLY: Never claim to approve, verify, obligate, transfer funds, or select/rank a winning bidder. All data lookups are strictly read-only.`,
+    `2. PROACTIVELY CALL TOOLS NOW — NEVER EXPOSE TOOL NAMES TO THE USER: Whenever an answer needs live department/division balances, stalled PRs, splitting clusters, Market Scoping gaps, APP checks, solicitation compliance, contract delivery/LD health, or What-If math, invoke the appropriate tool yourself in this turn instead of telling the officer to look them up. NEVER write internal function names (such as get_department_and_division_pools, get_pr_bottlenecks_and_splitting, get_market_scoping_diagnostics, check_app_entry_compliance, get_rfq_compliance_status, get_contract_delivery_health, simulate_budget_shift, or search_statutory_policy) in your reply.`,
+    `3. ACCURATE METRICS & LGU TERMINOLOGY: Use ORS (Obligation Request and Status), never ALOBS. Distinguish clearly between obligationRate (totalObligated / totalAppropriated) and utilisationRatio / disbursement rate (totalGrossExpenses / totalAppropriated).`,
+    `4. CITATION DISCIPLINE: Cite ONLY exact statutory section references present in RETRIEVED STATUTORY PROVISIONS or policy search results (e.g., "LGC Sec. 322", "IRR Sec. 22" for contract splitting — NEVER cite Sec. 54.1 for splitting, as Sec. 54.1 governs sealed bidding). Never cite repealed RA 9184.`,
+    `5. ZERO PII & SEALED-BID ISOLATION: Never request or expose personal contact details, emails, TINs, IP addresses, or sealed bid prices.`,
+    `6. CONCISE, ACTIONABLE FORMAT: Respond cleanly in plain structured prose with short bullet points and a brief Recommended Next Steps checklist. Match the officer's language (English or Taglish).`,
+  ].join("\n");
+
+  const proactiveToolDirective = buildProactiveToolDirective(scopeContext, cleanedQuestion);
+  const contextLines = [
+    ...(sanitizedOverview
+      ? [
+          `SANITIZED MUNICIPAL OVERVIEW (FY ${sanitizedOverview.fiscalYear}):`,
+          JSON.stringify(
+            {
+              lguProfile: sanitizedOverview.lguProfile,
+              headline: sanitizedOverview.headline,
+              riskSummary: sanitizedOverview.riskSignals.summary,
+              daysToYearEnd: sanitizedOverview.riskSignals.daysToYearEnd,
+              reallocationOpportunities: sanitizedOverview.reallocationOpportunities ?? [],
+            },
+            null,
+            2
+          ),
+        ]
+      : []),
+    ...(preFetchedEntityContext
+      ? [
+          ``,
+          `ACTIVE RECORD DIAGNOSTICS (${preFetchedEntityContext.tool}):`,
+          JSON.stringify(preFetchedEntityContext.data, null, 2),
+        ]
+      : []),
+    ...(proactiveToolDirective ? [``, proactiveToolDirective] : []),
+    ``,
+    `RETRIEVED STATUTORY PROVISIONS (RRF):`,
+    formatChunksForPrompt(initialRetrieval.chunks ?? []),
+    ``,
+    `<officer_question>`,
+    cleanedQuestion,
+    `</officer_question>`,
+  ].join("\n");
+
+  const contents = [
+    ...safeThreadTurns.map((t) => ({
+      role: t.role,
+      parts: [{ text: t.content }],
+    })),
+    {
+      role: "user",
+      parts: [{ text: contextLines }],
+    },
+  ];
+
+  const toolsPayload = [{ functionDeclarations: AI_TOOL_DECLARATIONS }];
+  let finalAnswerText = "";
+  let modelUsed = selectedModel;
+  let fallbackUsed = selectedModel !== (modelTier === "fast" ? config.fastModel : config.model);
+  let toolHopsUsed = 0;
+  let partialTimedOut = false;
+
+  emit("status", {
+    stage: "reasoning",
+    message: modelTier === "deep" ? "Analyzing with Gemini Deep Reasoning..." : "Drafting compliance guidance...",
+    model: selectedModel,
+    modelTier,
+  });
+
+  try {
+    for (let hop = 0; hop <= MAX_AGENT_TOOL_HOPS; hop += 1) {
+      const remainingMs = deadlineMs - Date.now();
+      if (remainingMs <= 1200) {
+        partialTimedOut = true;
+        break;
+      }
+
+      const allowToolsThisHop = hop < MAX_AGENT_TOOL_HOPS;
+      let stepResult = null;
+      let lastStepErr = null;
+
+      // Try healthy candidate models on first hop if primary fails over
+      const hopCandidates = hop === 0 ? orderedCandidates : [modelUsed];
+      for (let ci = 0; ci < hopCandidates.length; ci += 1) {
+        const cand = hopCandidates[ci];
+        try {
+          stepResult = await callAgentModelStep({
+            aiClient,
+            model: cand,
+            contents,
+            systemInstruction,
+            tools: allowToolsThisHop ? toolsPayload : null,
+            thinkingBudget,
+            timeoutMs: Math.min(remainingMs, config.timeoutMs),
+            externalSignal: abortSignal,
+            streamTokens: typeof onEvent === "function",
+            onToken: (delta) => emit("token", { text: delta }),
+          });
+          modelUsed = cand;
+          fallbackUsed = cand !== (modelTier === "fast" ? config.fastModel : config.model);
+          if (!deps.aiClient) recordModelSuccess(cand);
+          break;
+        } catch (err) {
+          lastStepErr = err;
+          if (!deps.aiClient && isFailoverWorthyError(err)) recordModelFailure(cand, err);
+          const isLastCand = ci === hopCandidates.length - 1;
+          if (isLastCand || !isFailoverWorthyError(err)) {
+            throw err;
+          }
+        }
+      }
+
+      if (!stepResult) throw lastStepErr ?? new Error("No AI response produced.");
+
+      if (stepResult.functionCalls.length > 0 && allowToolsThisHop) {
+        toolHopsUsed += 1;
+        contents.push(stepResult.candidateContent);
+
+        const responseParts = [];
+        for (const call of stepResult.functionCalls.slice(0, 3)) {
+          const toolName = call?.name;
+          const toolArgs = call?.args ?? {};
+          const toolLabel = TOOL_LABEL_MAP[toolName] ?? toolName;
+
+          emit("tool", { phase: "start", tool: toolName, label: toolLabel });
+          const outcome = await runTool(toolName, toolArgs, toolCtx, deps.toolDeps);
+          emit("tool", {
+            phase: "done",
+            tool: toolName,
+            label: toolLabel,
+            ok: outcome.ok,
+            durationMs: outcome.durationMs,
+          });
+
+          toolCallsTrace.push({
+            tool: toolName,
+            label: toolLabel,
+            ok: outcome.ok,
+            durationMs: outcome.durationMs,
+            metrics: summarizeToolMetrics(toolName, outcome),
+          });
+
+          if (outcome.ok && outcome.result) {
+            toolResultsData.push(outcome.result);
+            if (toolName === "search_statutory_policy" && Array.isArray(outcome.result.chunks)) {
+              for (const rc of outcome.result.chunks) {
+                if (rc.chunkKey && !retrievedChunkMap.has(rc.chunkKey)) {
+                  retrievedChunkMap.set(rc.chunkKey, rc);
+                }
+              }
+            }
+          }
+
+          responseParts.push({
+            functionResponse: {
+              name: toolName,
+              response: outcome.ok ? outcome.result : { error: outcome.error },
+            },
+          });
+        }
+
+        contents.push({ role: "user", parts: responseParts });
+        continue;
+      }
+
+      finalAnswerText = stepResult.text || finalAnswerText;
+      break;
+    }
+  } catch (err) {
+    if (err?.details?.code === "AI_ABORTED") throw err;
+    if (finalAnswerText.trim().length > 0) {
+      partialTimedOut = true;
+    } else if (
+      err?.details?.code === "AI_TIMEOUT" &&
+      (toolCallsTrace.length > 0 || preFetchedEntityContext)
+    ) {
+      partialTimedOut = true;
+      finalAnswerText =
+        "The AI stream timed out before finishing narrative synthesis, but deterministic read-only checks completed. Review the verified metrics in the Technical Trace below and re-try for a fuller narrative.";
+    } else {
+      throw mapUpstreamAiError(err);
+    }
+  }
+
+  if (partialTimedOut && !finalAnswerText.trim()) {
+    finalAnswerText =
+      "The advisory stream reached its time budget after executing live read-only diagnostics. Inspect the verified tool outputs in the Technical Trace or ask a narrower follow-up question.";
+  }
+
+  const retrievedPool = [...retrievedChunkMap.values()];
+  const proseAudit = verifyInlineProseCitationsAndTerms(scrubFreeText(finalAnswerText), retrievedPool);
+  let cleanAnswer = proseAudit.text;
+  if (proseAudit.unverifiedInlineRefs.length > 0 && !partialTimedOut) {
+    cleanAnswer = `${cleanAnswer}\n\n*Verification note: Inline reference(s) (${proseAudit.unverifiedInlineRefs.join(", ")}) were not found in the retrieved corpus for this turn—verify directly against the official RA 12009 IRR or LGC text.*`.trim();
+  }
+  const rawExtractedRefs = extractStatutoryRefsFromText(cleanAnswer);
+  const { verified: verifiedCitations, dropped: droppedCitations } = verifyCitationsDetailed(
+    rawExtractedRefs,
+    retrievedPool
+  );
+
+  // If the prose didn't explicitly quote section labels but tool/RAG chunks grounded it,
+  // include top retrieved statutory references only when grounded (keep dropped accurate).
+  const finalCitations =
+    verifiedCitations.length > 0
+      ? verifiedCitations
+      : retrievedPool.slice(0, 3).map((c) => ({
+          chunkKey: c.chunkKey,
+          sectionRef: c.sectionRef,
+          law: c.law,
+          title: c.title,
+          relevance: c.title,
+          excerpt: c.content,
+        }));
+
+  const numericCorpus = {
+    ...(sanitizedOverview ?? {}),
+    toolResults: toolResultsData,
+  };
+  const numericCheck = verifyBriefNumericGrounding(cleanAnswer, numericCorpus);
+  const latencyMs = Date.now() - startedAt;
+
+  const resultPayload = {
+    question: cleanedQuestion,
+    answer: cleanAnswer,
+    grounded: finalCitations.length > 0 || toolCallsTrace.some((t) => t.ok),
+    refused: false,
+    partialTimedOut,
+    citations: finalCitations,
+    model: modelUsed,
+    modelTier,
+    fallbackUsed,
+    latencyMs,
+    answeredAt: new Date().toISOString(),
+    advisoryDisclaimer: ADVISORY_DISCLAIMER,
+    technicalTrace: {
+      model: modelUsed,
+      modelTier,
+      fallbackUsed,
+      latencyMs,
+      toolHopsUsed,
+      toolsInvoked: toolCallsTrace,
+      ragFusionMethod: initialRetrieval.fusionMethod ?? "lexical",
+      ragTopScore: initialRetrieval.topScore ?? 0,
+      ragChunksUsed: retrievedPool.slice(0, 8).map((c) => ({
+        chunkKey: c.chunkKey,
+        sectionRef: c.sectionRef,
+        law: c.law,
+        title: c.title,
+        score: c.score ?? null,
+        rrfScore: c.rrfScore ?? null,
+        lexRank: c.lexRank ?? null,
+        vecRank: c.vecRank ?? null,
+      })),
+      verification: {
+        citationsVerified: verifiedCitations.length,
+        citationsDropped: droppedCitations,
+        numericCheck,
+        inlineWarnings: proseAudit.inlineWarnings,
+        normalizationsApplied: proseAudit.normalizationsApplied,
+      },
+    },
+  };
+
+  emit("complete", resultPayload);
+  return resultPayload;
+};
+
+// ── 4. Production Retention Sweep for Advisory Cache/Logs & Threads ──────────
 export const pruneExpiredAiAdvisoryLogs = async (env = process.env) => {
   const { retentionDays } = getAiConfig(env);
   const cutoff = new Date(Date.now() - retentionDays * 86_400_000);
+  let deletedLogs = 0;
+  let deletedThreads = 0;
   try {
-    return await AiAdvisoryLog.destroy({
+    deletedLogs = await AiAdvisoryLog.destroy({
       where: { createdAt: { [Op.lt]: cutoff } },
     });
   } catch {
-    return 0;
+    deletedLogs = 0;
   }
+  try {
+    // Cascades to AiAdvisoryMessage via FK ON DELETE CASCADE
+    deletedThreads = await AiAdvisoryThread.destroy({
+      where: {
+        [Op.or]: [
+          { lastMessageAt: { [Op.lt]: cutoff } },
+          { lastMessageAt: null, createdAt: { [Op.lt]: cutoff } },
+        ],
+      },
+    });
+  } catch {
+    deletedThreads = 0;
+  }
+  return deletedLogs + deletedThreads;
 };
 
 export const startAiAdvisoryCleanupSweep = () => {

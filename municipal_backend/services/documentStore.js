@@ -22,7 +22,8 @@ const extensionOf = (filename) => {
 
 export const upload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: MAX_FILE_BYTES, files: 2, fields: 8, parts: 10, fieldSize: 2048, fieldNameSize: 100 },
+  // Accommodate up to 10 Market Scoping metadata fields plus file parts while keeping strict size/count bounds.
+  limits: { fileSize: MAX_FILE_BYTES, files: 2, fields: 16, parts: 20, fieldSize: 2048, fieldNameSize: 100 },
   fileFilter: (req, file, callback) => {
     const permitted = ALLOWED_TYPES[file.mimetype];
     if (!permitted) {

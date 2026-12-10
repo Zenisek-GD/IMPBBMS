@@ -9,7 +9,11 @@ export { ProcurementLimit } from "./procurementLimitModel.js";
 // so `npm run migrate` and `npm run seed` always see the full schema.
 export { sequelize } from "./db.js";
 export { Role } from "./roleModel.js";
-export { Department } from "./departmentModel.js";
+export { Department, DEPARTMENT_UNIT_TYPES } from "./departmentModel.js";
+export {
+  DivisionAllocation,
+  DIVISION_ALLOCATION_STATUSES,
+} from "./divisionAllocationModel.js";
 export { User, USER_STATUSES } from "./userModel.js";
 // PasswordResetToken is gone: password recovery is now a one-time code verified
 // against an OtpChallenge, not a bearer link. See controllers/passwordResetController.js.
@@ -146,9 +150,40 @@ export {
   LGU_FINALITY_CEILINGS,
 } from "./protestModel.js";
 
-// ── AI Decision Support (RAG policy knowledge & advisory cache) ──────────────
+// ── AI Decision Support (RAG policy knowledge, threads & advisory cache) ────
 export {
   PolicyKnowledgeChunk,
   AiAdvisoryLog,
+  AiAdvisoryThread,
+  AiAdvisoryMessage,
   AI_ADVISORY_KINDS,
+  AI_ADVISORY_SCOPE_CONTEXTS,
+  AI_ADVISORY_THREAD_STATUSES,
+  AI_ADVISORY_MESSAGE_ROLES,
+  AI_MODEL_TIERS,
 } from "./aiDssModel.js";
+
+// ── Market Scoping (RA 12009 Sec. 10 & IRR Sec. 10.4) ────────────────────────
+export {
+  MarketScoping,
+  MarketScopingItem,
+  MarketScopingMethod,
+  MarketScopingSupplier,
+  MarketScopingObservation,
+  MarketScopingAssessment,
+  MarketScopingRisk,
+  MarketScopingReview,
+  MarketScopingEvidence,
+  MARKET_SCOPING_CATEGORIES,
+  MARKET_SCOPING_STATUSES,
+  MARKET_SCOPING_METHOD_TYPES,
+  MARKET_SCOPING_GEO_SCOPES,
+  MARKET_SCOPING_SUPPLIER_STAGES,
+  MARKET_SCOPING_SOURCE_TYPES,
+  MARKET_SCOPING_MATRIX_STATUSES,
+  MARKET_SCOPING_RISK_SOURCES,
+  MARKET_SCOPING_RISK_SEVERITIES,
+  MARKET_SCOPING_REVIEW_ACTIONS,
+  MARKET_SCOPING_EVIDENCE_CATEGORIES,
+  assertCanVerifyMarketScoping,
+} from "./marketScopingModel.js";

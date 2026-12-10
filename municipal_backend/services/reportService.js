@@ -14,6 +14,7 @@ import { BacResolution } from "../models/bacResolutionModel.js";
 import { TwgAssessment } from "../models/twgModel.js";
 import { ProcurementAttempt, NegotiatedReview } from "../models/procurementAttemptModel.js";
 import { bidDisclosure, planScope, anyPermission } from "./reportPolicy.js";
+import { departmentFilterValue, getAccessibleDepartmentIds } from "./requisitionRecords.js";
 import { archivedHistoricalIds, FY2025_AWARD_KEYS, historicalSourceValues, isFy2025HistoricalAward } from "./historicalAwards.js";
 
 const iso = (value) => value ? new Date(value).toISOString() : null;
@@ -99,7 +100,10 @@ export async function loadReportRows(report, user, permissions) {
     const scope = planScope(user, permissions);
     const where = {};
     if (scope.publishedOnly) where.status = { [Op.in]: ["approved", "locked"] };
-    if (scope.departmentId != null) where.implementingUnitId = scope.departmentId;
+    if (scope.departmentId != null) {
+      const ids = await getAccessibleDepartmentIds({ currentUser: user, permissions });
+      where.implementingUnitId = departmentFilterValue(ids);
+    }
     const entries = await AppEntry.findAll({ where, include: [{ model: Department, as: "implementingUnit" }, { model: Appropriation, as: "appropriation", attributes: ["fiscalYear"] }] });
     return entries.map((entry) => ({ id: `plan-${entry.id}`, reference: entry.papCode || `APP-${entry.id}`, project: entry.projectTitle, department: entry.implementingUnit?.name || "", year: entry.appropriation?.fiscalYear ?? entry.fiscalYear, category: entry.category, method: entry.procurementMode, status: isFy2025HistoricalAward(entry) ? `${entry.recoveryImport.sourceStatus} (client reported)` : entry.status, abc: number(entry.abc), date: isFy2025HistoricalAward(entry) ? null : iso(entry.createdAt) }));
   }

@@ -2,20 +2,25 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import FiscalYearFilter from '../../components/ui/FiscalYearFilter'
 import { useActionQueue } from '../../context/useActionQueue'
 import { useAuth } from '../../context/useAuth'
-import { BarChart3, TrendingUp, Users, Gavel, AlertTriangle, Info, ShieldAlert } from 'lucide-react'
+import { usePermissions } from '../../context/usePermissions'
+import { BarChart3, TrendingUp, Users, Gavel, AlertTriangle, Info, ShieldAlert, HelpCircle, SlidersHorizontal } from 'lucide-react'
 import * as insightsApi from '../../api/insights'
 import { FLAG_TONES, FLAG_LABELS } from '../../api/insights'
 import DashboardPage from '../../components/ui/DashboardPage'
 import PageHeader from '../../components/ui/PageHeader'
 import Card from '../../components/ui/Card'
 import Badge from '../../components/ui/Badge'
+import Button from '../../components/ui/Button'
 import ProgressRow from '../../components/ui/ProgressRow'
 import Pagination from '../../components/ui/Pagination'
 import TableToolbar from '../../components/ui/TableToolbar'
 import SortableTh from '../../components/ui/SortableTh'
 import { useTableControls } from '../../components/ui/useTableControls'
 import RiskSignalsCard from './RiskSignalsCard'
+import ExecutionRunwayCard from './ExecutionRunwayCard'
 import AiAdvisoryPanel from './AiAdvisoryPanel'
+import MethodologyModal from '../../components/ai/MethodologyModal'
+import WhatIfBudgetSandboxModal from '../../components/ai/WhatIfBudgetSandboxModal'
 
 const peso = (value) => `₱${Number(value ?? 0).toLocaleString('en-PH', { maximumFractionDigits: 0 })}`
 
@@ -30,10 +35,19 @@ export default function DssDashboard() {
   const [data, setData] = useState(null)
   const [error, setError] = useState('')
   const [detailTab, setDetailTab] = useState('risks')
+  const [showMethodology, setShowMethodology] = useState(false)
+  const [sandboxModal, setSandboxModal] = useState({ open: false, initialSelection: null })
   const advisorRef = useRef(null)
   const detailsRef = useRef(null)
   const { fiscalYear, setFiscalYear } = useActionQueue()
   const { user } = useAuth()
+  const permissions = usePermissions()
+  const canViewMethodology = permissions.has('dss.viewMethodology')
+  const canSimulateBudget = permissions.hasAny(
+    'budget.allocateDivisions',
+    'budget.manageAppropriations',
+    'audit.viewAll'
+  )
   const isAdmin =
     user?.role === 'systemAdministrator' ||
     user?.role?.key === 'systemAdministrator' ||
@@ -41,6 +55,10 @@ export default function DssDashboard() {
 
   const handleAskAboutRisk = useCallback((promptText) => {
     advisorRef.current?.ask(promptText)
+  }, [])
+
+  const handleOpenSandbox = useCallback((initialSelection = null) => {
+    setSandboxModal({ open: true, initialSelection })
   }, [])
 
   const openRiskTab = useCallback(() => {
@@ -128,7 +146,32 @@ export default function DssDashboard() {
       <PageHeader
         title="AI Decision Support"
         subtitle={`${fyTitle} — immediate priority brief, RA 12009 compliance advisor, and live fiscal risk breakdown.`}
-        actions={<FiscalYearFilter value={fiscalYear} onChange={setFiscalYear} />}
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            {canSimulateBudget && (
+              <Button
+                size="sm"
+                variant="secondary"
+                icon={SlidersHorizontal}
+                onClick={() => handleOpenSandbox(null)}
+                title="Test centavo-exact intra-appropriation division ceiling shifts (read-only)"
+              >
+                What-If Simulator
+              </Button>
+            )}
+            {canViewMethodology && (
+              <Button
+                size="sm"
+                variant="secondary"
+                icon={HelpCircle}
+                onClick={() => setShowMethodology(true)}
+              >
+                How AI DSS Works
+              </Button>
+            )}
+            <FiscalYearFilter value={fiscalYear} onChange={setFiscalYear} />
+          </div>
+        }
       />
 
       {error && (
@@ -169,7 +212,7 @@ export default function DssDashboard() {
               {compactPeso(data.headline.totalGrossExpenses)}
             </span>
             <span className="tabular-nums mt-2 text-xs text-text-faint">
-              {(data.headline.utilisationRatio * 100).toFixed(1)}% of {compactPeso(data.headline.totalAppropriated)} enacted
+              {(data.headline.utilisationRatio * 100).toFixed(1)}% spent · {(Number(data.headline.obligationRate ?? 0) * 100).toFixed(1)}% obligated of {compactPeso(data.headline.totalAppropriated)}
             </span>
           </div>
 
@@ -211,9 +254,23 @@ export default function DssDashboard() {
         headline={data.headline}
         aiStatus={data.aiStatus}
         riskSignals={data.riskSignals}
+        reallocationOpportunities={data.reallocationOpportunities ?? []}
+        expenseClassBreakdown={data.expenseClassBreakdown ?? []}
+        yoyComparison={data.yoyComparison ?? null}
+        lguThresholds={data.lguThresholds ?? null}
         cachedBrief={data.cachedBrief ?? null}
         isAdmin={isAdmin}
+        onOpenSandbox={canSimulateBudget ? handleOpenSandbox : null}
       />
+      {showMethodology && <MethodologyModal onClose={() => setShowMethodology(false)} />}
+      {sandboxModal.open && (
+        <WhatIfBudgetSandboxModal
+          divisionPools={data.divisionPools ?? []}
+          initialSelection={sandboxModal.initialSelection}
+          onClose={() => setSandboxModal({ open: false, initialSelection: null })}
+          onAskAdvisor={handleAskAboutRisk}
+        />
+      )}
 
       {/* ── 3. Progressive Disclosure: Risk Signals & Supporting Analytics ───── */}
       <section ref={detailsRef} className="space-y-4 pt-2">
@@ -273,6 +330,14 @@ export default function DssDashboard() {
             )}
 
             {/* Detailed accounting breakdown (preserved cleanly off the top fold) */}
+            <ExecutionRunwayCard
+              expenseClassBreakdown={data.expenseClassBreakdown ?? []}
+              yoyComparison={data.yoyComparison ?? null}
+              daysToYearEnd={daysLeft}
+              fiscalYear={data.fiscalYear}
+              onAskAdvisor={handleAskAboutRisk}
+            />
+
             <div className="overflow-hidden rounded-lg border border-border-muted bg-border-muted shadow-sm">
               <div className="grid grid-cols-2 gap-px sm:grid-cols-3 lg:grid-cols-6">
                 {[

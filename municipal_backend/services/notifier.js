@@ -47,6 +47,11 @@ export const NOTIFICATION_EVENTS = {
   BUDGET_CALL: "budget.call",
   BUDGET_STATUS: "budget.status",
   BUDGET_ENACTED: "budget.enacted",
+
+  MARKET_SCOPING_SUBMITTED: "marketScoping.submitted",
+  MARKET_SCOPING_RETURNED: "marketScoping.returned",
+  MARKET_SCOPING_VERIFIED: "marketScoping.verified",
+  MARKET_SCOPING_COMPLETED: "marketScoping.completed",
 };
 
 // Notifications are best-effort: a delivery failure must never roll back or

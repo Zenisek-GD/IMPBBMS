@@ -4,6 +4,7 @@ import { User } from "./userModel.js";
 import { Department } from "./departmentModel.js";
 import { Appropriation } from "./appropriationModel.js";
 import { AipEntry } from "./investmentProgramModel.js";
+import { BudgetProposalLine } from "./budgetPreparationModel.js";
 
 // Annual Procurement Plan entry. Fields follow design doc Section 4.4 and the
 // suggested schema in Section 9; states follow Section 4.1.
@@ -160,9 +161,14 @@ export const AppEntry = sequelize.define(
     revisionRemarks: { type: DataTypes.TEXT, allowNull: true },
     revisedAt: { type: DataTypes.DATE, allowNull: true },
     cancelledAt: { type: DataTypes.DATE, allowNull: true },
+    // Supports indicative PPMP traceability back to departmental budget proposals (RA 12009 Sec. 7).
+    budgetProposalLineId: { type: DataTypes.INTEGER, allowNull: true },
   },
   {
-    indexes: [{ fields: ["fiscalYear", "status"] }],
+    indexes: [
+      { fields: ["fiscalYear", "status"] },
+      { fields: ["budgetProposalLineId"] },
+    ],
   }
 );
 
@@ -206,5 +212,14 @@ AppEntry.belongsTo(User, { as: "createdBy", foreignKey: "createdById" });
 // is what lets an auditor see what was originally asked for against what the
 // ordinance actually allowed.
 AppEntry.belongsTo(AppEntry, { as: "indicativeOrigin", foreignKey: "indicativeOriginId" });
+
+AppEntry.belongsTo(BudgetProposalLine, {
+  as: "budgetProposalLine",
+  foreignKey: "budgetProposalLineId",
+});
+BudgetProposalLine.hasMany(AppEntry, {
+  as: "ppmpLines",
+  foreignKey: "budgetProposalLineId",
+});
 
 export { sequelize };

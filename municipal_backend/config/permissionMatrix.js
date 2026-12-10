@@ -84,6 +84,21 @@ export const PERMISSIONS = [
     description: "Reopen or cancel an approved APP/PPMP line when a project changes",
   },
 
+  // ── Market Scoping (RA 12009 Sec. 10 & IRR Sec. 10.4) ──────────────────────
+  // Preliminary market research prior to PPMP/APP finalization. Granular
+  // permissions keep study preparation, BAC verification, final completion,
+  // archiving, and audit inspection distinct, and BAC reviewers cannot all
+  // unilaterally complete or archive studies.
+  { key: "marketScoping.view", module: "marketScoping", description: "View market scoping studies and price summaries" },
+  { key: "marketScoping.create", module: "marketScoping", description: "Create new market scoping studies and drafts" },
+  { key: "marketScoping.edit", module: "marketScoping", description: "Edit draft, in-progress, or returned market scoping studies" },
+  { key: "marketScoping.submit", module: "marketScoping", description: "Submit market scoping studies for BAC verification" },
+  { key: "marketScoping.return", module: "marketScoping", description: "Return submitted market scoping studies for revision" },
+  { key: "marketScoping.verify", module: "marketScoping", description: "Verify market scoping studies as BAC reviewer (non-self)" },
+  { key: "marketScoping.complete", module: "marketScoping", description: "Finalize verified market scoping studies as completed" },
+  { key: "marketScoping.archive", module: "marketScoping", description: "Archive completed market scoping studies for historical reference" },
+  { key: "marketScoping.viewAudit", module: "marketScoping", description: "View market scoping review history and audit trail" },
+
   // Purchase Requisition
   { key: "pr.view", module: "pr", description: "View purchase requisitions" },
   { key: "pr.create", module: "pr", description: "Create and submit purchase requisitions" },
@@ -225,6 +240,11 @@ export const PERMISSIONS = [
     module: "budget",
     description: "Record and amend appropriation ordinance lines",
   },
+  {
+    key: "budget.allocateDivisions",
+    module: "budget",
+    description: "Allocate enacted department appropriations across child divisions",
+  },
 
   // ── Budget preparation and authorisation ───────────────────────────────────
   // One permission per body that acts on the budget, because the whole point of
@@ -349,6 +369,18 @@ export const PERMISSIONS = [
     module: "security",
     description: "Run scans, acknowledge and resolve security alerts, reset the integrity baseline",
   },
+
+  // AI Decision Support (Advisory only — strictly read-only / non-binding)
+  {
+    key: "dss.aiCopilot",
+    module: "dss",
+    description: "Use contextual AI compliance co-pilot inside procurement and budget workflows",
+  },
+  {
+    key: "dss.viewMethodology",
+    module: "dss",
+    description: "Inspect AI Decision Support methodology, guardrails, and technical traces",
+  },
 ];
 
 // Role key → permission keys. Mirrors the Section 2.3 grid row by row; an em
@@ -382,6 +414,7 @@ export const ROLE_PERMISSIONS = {
     "planning.view", "planning.setPriorities",
     "budget.approveExecutive",
     "app.view", "app.approve",
+    "marketScoping.view", "marketScoping.complete", "marketScoping.archive", "marketScoping.viewAudit",
     // ── The LGU's signature on a contract is the Mayor's ──────────────────────
     // LGC Sec. 22(c): "No contract may be entered into by the local chief
     // executive in behalf of the local government unit without prior
@@ -398,6 +431,7 @@ export const ROLE_PERMISSIONS = {
     "protest.decide",
     "budget.view",
     "audit.viewAll",
+    "dss.aiCopilot", "dss.viewMethodology",
   ],
 
   // ── Municipal Planning and Development Office ──────────────────────────────
@@ -411,11 +445,13 @@ export const ROLE_PERMISSIONS = {
   planningOfficer: [
     "planning.view", "planning.manageCdp", "planning.manageAip",
     "app.view",
+    "marketScoping.view", "marketScoping.viewAudit",
     "budget.view",
     "budget.reviewProposal",
     "budget.consolidateProposals",
     "budget.conductForum", "budget.conductHearing",
     "audit.viewAll",
+    "dss.aiCopilot", "dss.viewMethodology",
   ],
 
   // ── Office of the Sangguniang Bayan ────────────────────────────────────────
@@ -433,6 +469,7 @@ export const ROLE_PERMISSIONS = {
     "budget.enactOrdinance",
     "budget.recordProvincialReview",
     "audit.viewAll",
+    "dss.viewMethodology",
   ],
 
   // NOTE: deliberately NOT granted "bidding.award". Section 2.3 reads "Chair
@@ -443,6 +480,7 @@ export const ROLE_PERMISSIONS = {
   bacChairperson: [
     "template.view", "document.generate",
     "app.view",
+    "marketScoping.view", "marketScoping.return", "marketScoping.verify", "marketScoping.viewAudit",
     "pr.view", "pr.determineMode",
     "bidding.view", "bidding.evaluate", "bidding.chairEvaluation",
     // GPM: "Determine the eligibility of prospective bidders" is the BAC's, not
@@ -463,6 +501,7 @@ export const ROLE_PERMISSIONS = {
     "contract.view",
     "budget.view",
     "audit.viewAll",
+    "dss.aiCopilot", "dss.viewMethodology",
   ],
 
   // ── BAC Vice-Chairperson ───────────────────────────────────────────────────
@@ -473,6 +512,7 @@ export const ROLE_PERMISSIONS = {
   // had no way to express that, so it simply counted heads.
   bacViceChairperson: [
     "app.view",
+    "marketScoping.view", "marketScoping.return", "marketScoping.verify", "marketScoping.viewAudit",
     "pr.view", "pr.determineMode",
     "bidding.view", "bidding.evaluate", "bidding.chairEvaluation",
     // The office exists so the committee can sit when the Chairperson cannot, so
@@ -484,14 +524,17 @@ export const ROLE_PERMISSIONS = {
     "contract.view",
     "budget.view",
     "audit.viewAll",
+    "dss.aiCopilot", "dss.viewMethodology",
   ],
 
   bacMember: [
     "app.view",
+    "marketScoping.view", "marketScoping.viewAudit",
     "pr.view",
     "bidding.view", "bidding.evaluate",
     "protest.resolve",
     "budget.view",
+    "dss.aiCopilot", "dss.viewMethodology",
   ],
 
   // The Secretariat receives bidder registrations at the counter, checks each
@@ -507,6 +550,8 @@ export const ROLE_PERMISSIONS = {
     "template.view", "template.manage", "document.generate", "document.publish", "document.void",
     "planning.view",
     "app.view", "app.consolidate", "app.revise",
+    "marketScoping.view", "marketScoping.create", "marketScoping.edit", "marketScoping.submit",
+    "marketScoping.return", "marketScoping.verify", "marketScoping.complete", "marketScoping.archive", "marketScoping.viewAudit",
     // The Secretariat prepares and documents; it does not decide. The GPM is
     // explicit that recommending the method of procurement is a responsibility
     // of *the BAC*, and equally explicit that the Secretariat is its support
@@ -524,13 +569,16 @@ export const ROLE_PERMISSIONS = {
     "announcements.manage",
     "contract.view", "contract.draft",
     "budget.view",
+    "dss.aiCopilot", "dss.viewMethodology",
   ],
 
   twgMember: [
     "app.view",
+    "marketScoping.view",
     "pr.view",
     "bidding.view", "bidding.technicalInput",
     "budget.view",
+    "dss.aiCopilot", "dss.viewMethodology",
   ],
 
   // ── Head of Office ─────────────────────────────────────────────────────────
@@ -548,10 +596,13 @@ export const ROLE_PERMISSIONS = {
   headOfOffice: [
     "document.generate",
     "planning.view",
-    "budget.proposeBudget", "budget.view",
+    "budget.proposeBudget", "budget.view", "budget.allocateDivisions",
     "app.view", "app.create", "app.submit", "app.revise",
+    "marketScoping.view", "marketScoping.create", "marketScoping.edit", "marketScoping.submit",
+    "marketScoping.complete", "marketScoping.viewAudit",
     "pr.view", "pr.create", "pr.endorse",
     "delivery.report",
+    "dss.aiCopilot", "dss.viewMethodology",
   ],
 
   departmentRequester: [
@@ -562,8 +613,10 @@ export const ROLE_PERMISSIONS = {
     "planning.view",
     "budget.proposeBudget", "budget.view",
     "app.view", "app.create", "app.submit", "app.revise",
+    "marketScoping.view", "marketScoping.create", "marketScoping.edit", "marketScoping.submit",
     "pr.view", "pr.create",
     "delivery.report",
+    "dss.aiCopilot", "dss.viewMethodology",
   ],
 
   // The Budget Officer keeps the appropriation register: they record what the
@@ -574,8 +627,9 @@ export const ROLE_PERMISSIONS = {
     "budget.requestControl",
     "planning.view",
     "app.view", "app.certify",
+    "marketScoping.view",
     "pr.view", "pr.certify",
-    "budget.view", "budget.certify", "budget.manageAppropriations",
+    "budget.view", "budget.certify", "budget.manageAppropriations", "budget.allocateDivisions",
     // The Budget Office runs the budget calendar, sits on the Budget Council,
     // is one of the three Local Finance Committee members (LGC Sec. 316), and
     // assembles the executive budget the Mayor signs. What it deliberately
@@ -587,6 +641,7 @@ export const ROLE_PERMISSIONS = {
     "budget.conductForum", "budget.conductHearing",
     "budget.finaliseExecutive",
     "audit.viewAll",
+    "dss.aiCopilot", "dss.viewMethodology",
   ],
 
   // The Accountant certifies the claim (validity, completeness of supporting
@@ -603,6 +658,7 @@ export const ROLE_PERMISSIONS = {
     "payment.certify",
     "budget.view",
     "audit.viewAll",
+    "dss.aiCopilot", "dss.viewMethodology",
   ],
 
   // The Treasurer holds the funds and releases them against a certified
@@ -626,6 +682,7 @@ export const ROLE_PERMISSIONS = {
     // the Budget Office's alone.
     "budget.conductForum", "budget.conductHearing",
     "audit.viewAll",
+    "dss.aiCopilot", "dss.viewMethodology",
   ],
 
   vendor: [
@@ -660,7 +717,9 @@ export const ROLE_PERMISSIONS = {
     "template.view",
     "planning.view",
     "app.view", "pr.view", "bidding.view", "contract.view", "budget.view",
+    "marketScoping.view", "marketScoping.viewAudit",
     "audit.viewAll", "audit.viewLogs", "audit.export",
     "security.view", "security.manage",
+    "dss.aiCopilot", "dss.viewMethodology",
   ],
 };

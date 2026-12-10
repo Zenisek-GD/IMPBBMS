@@ -1,5 +1,6 @@
 import { Op } from "sequelize";
 import { ProjectAllocation, BudgetControlRequest, CLOSEOUT_CLASSIFICATIONS } from "../models/budgetControlModel.js";
+import { DivisionAllocation } from "../models/divisionAllocationModel.js";
 import { Appropriation, Obligation, FUNDS, EXPENSE_CLASSES, APPROPRIATION_TYPES } from "../models/appropriationModel.js";
 import { AppEntry } from "../models/appEntryModel.js";
 import { AipEntry } from "../models/investmentProgramModel.js";
@@ -8,6 +9,7 @@ import { Document } from "../models/documentModel.js";
 import { activeDepartment, recordState } from "./requisitionRecords.js";
 import { projectFinancialPosition } from "./projectFinancials.js";
 import { availableFor, allocationBalanceFor } from "./budgetLedger.js";
+import { assertUnitCanChargeAppropriation, computeAppropriationUnitPool } from "./divisionAllocations.js";
 import { workflowError } from "./workflowSupport.js";
 import { cents, money, difference, sumMoney, fiscalYearFilter } from "./financialCalculations.js";
 import { PrHeader } from "../models/prModel.js";
@@ -107,14 +109,23 @@ const correctAppropriation = async (request, transaction) => {
   ensure(Number.isFinite(ordinanceDate.getTime()) && new Date(ordinanceDate.getTime() + 8 * 3600000).toISOString().slice(0, 10) === input.ordinanceDate && ordinanceDate <= new Date(), "Record a valid enacted ordinance date that is not in the future.", 400);
   ensure(FUNDS.includes(input.fund) && EXPENSE_CLASSES.includes(input.expenseClass) && APPROPRIATION_TYPES.includes(input.type) && input.type !== "reenacted", "Choose a valid fund, expense class and appropriation type.", 400);
   ensure(input.amount > 0, "The authorized appropriation amount must be positive.", 400);
-  if (input.departmentId) await activeDepartment(input.departmentId, { transaction });
+  if (input.departmentId) {
+    const dept = await activeDepartment(input.departmentId, { transaction });
+    ensure(dept.unitType !== "division", "Enacted appropriations belong to parent departments, not divisions.", 400);
+  }
   if (source) {
     const commitments = await availableFor(source.id, { transaction });
     const reserved = await allocationBalanceFor(source.id, { transaction });
+    const pool = await computeAppropriationUnitPool(source.id, { transaction });
     const allocations = reserved.allocated;
+    const divCount = await DivisionAllocation.count({ where: { appropriationId: source.id }, transaction });
     ensure(cents(input.amount) >= cents(reserved.reserved), "The correction would remove funds already allocated or obligated.");
+    ensure(
+      cents(input.amount) >= cents(pool?.divisionAllocatedTotal ?? 0) + cents(pool?.parentDirectReserved ?? 0),
+      "The correction would reduce the appropriation below active division allocations and direct parent commitments."
+    );
     const linkedPlans = await AppEntry.count({ where: { appropriationId: source.id }, transaction });
-    if (commitments.obligated || allocations || linkedPlans) {
+    if (commitments.obligated || allocations || linkedPlans || divCount > 0) {
       for (const field of ["fiscalYear", "fund", "expenseClass", "departmentId", "type"]) ensure(String(input[field]) === String(source[field]), "The funding identity of a used appropriation cannot be reassigned.");
     }
   } else {
@@ -213,6 +224,14 @@ export const executeBudgetControl = async (request, actor, transaction) => {
     const reserved = Math.max(position.obligated, position.grossExpenses, position.certifiedGross);
     ensure(cents(request.amount) >= cents(reserved), "The approved allocation must cover the project's existing obligations and expenses.");
     ensure(cents(request.amount) <= cents(balance.unallocatedAvailable) + cents(reserved), "The appropriation does not have enough unallocated funds.");
+    await assertUnitCanChargeAppropriation({
+      appropriation: source.appropriation,
+      unitId: source.entry.implementingUnitId,
+      amount: request.amount,
+      track: "allocation",
+      existingProjectReserved: reserved,
+      transaction,
+    });
     allocation = await ProjectAllocation.create({ appEntryId: source.entry.id, appropriationId: source.appropriation.id, fiscalYear: request.fiscalYear, amount: request.amount, approvedById: actor.id, approvedAt: new Date(), sourceRequestId: request.id }, { transaction });
     return { before: { project: position, appropriation: balance }, after: { project: await projectFinancialPosition(source.entry.id, { transaction }), allocation: recordState(allocation), appropriation: await allocationBalanceFor(source.appropriation.id, { transaction }) } };
   }
@@ -255,9 +274,31 @@ export const executeBudgetControl = async (request, actor, transaction) => {
   const approvedAvailable = await transferableProjectBalance(source.entry.id, { transaction });
   ensure(Number(request.amount) <= approvedAvailable, "The source does not have enough approved transferable funds.");
   const before = { source: position, destination: await projectFinancialPosition(destination.entry.id, { transaction }), sourceAppropriation: recordState(source.appropriation), destinationAppropriation: recordState(destination.appropriation), approvedAvailable };
+  if (source.appropriation.id === destination.appropriation.id && Number(source.entry.implementingUnitId) !== Number(destination.entry.implementingUnitId)) {
+    const destReserved = Math.max(
+      before.destination?.allocated ?? 0,
+      before.destination?.obligated ?? 0,
+      before.destination?.grossExpenses ?? 0,
+      before.destination?.certifiedGross ?? 0
+    );
+    await assertUnitCanChargeAppropriation({
+      appropriation: destination.appropriation,
+      unitId: destination.entry.implementingUnitId,
+      amount: money(Number(destAllocation.amount) + Number(request.amount)),
+      track: "allocation",
+      existingProjectReserved: destReserved,
+      transaction,
+    });
+  }
   await allocation.update({ amount: money(Number(allocation.amount) - Number(request.amount)) }, { transaction });
   await destAllocation.update({ amount: money(Number(destAllocation.amount) + Number(request.amount)) }, { transaction });
   if (source.appropriation.id !== destination.appropriation.id) {
+    const sourcePool = await computeAppropriationUnitPool(source.appropriation.id, { transaction });
+    ensure(
+      cents(sourcePool?.unallocatedParentPool ?? 0) >= cents(request.amount) &&
+        cents(sourcePool?.unallocatedParentReserveAvailable ?? 0) >= cents(request.amount),
+      "Reduce or release the source appropriation's division allocations first before transferring funds to another appropriation."
+    );
     await source.appropriation.update({ amount: money(Number(source.appropriation.amount) - Number(request.amount)) }, { transaction });
     await destination.appropriation.update({ amount: money(Number(destination.appropriation.amount) + Number(request.amount)) }, { transaction });
   }

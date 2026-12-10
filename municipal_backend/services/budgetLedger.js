@@ -12,7 +12,8 @@ import { RELEASED_APP_STATUSES } from "./appWorkflow.js";
 import { SystemSetting } from "../models/systemSettingModel.js";
 import { ProjectAllocation } from "../models/budgetControlModel.js";
 import { projectFinancialPositions } from "./projectFinancials.js";
-import { sumMoney, difference, fiscalYearFilter } from "./financialCalculations.js";
+import { computeAppropriationUnitPool } from "./divisionAllocations.js";
+import { cents, sumMoney, difference, fiscalYearFilter } from "./financialCalculations.js";
 
 // ── THE BUDGET LEDGER ────────────────────────────────────────────────────────
 // The appropriation is the enacted annual authority. APP programming is a
@@ -116,33 +117,79 @@ export async function allocationBalanceFor(appropriationId, { transaction } = {}
     unallocatedAvailable: difference(appropriation.amount, reserved) };
 }
 
-const TOTAL_FIELDS = ["appropriated", "programmed", "allocated", "reserved", "obligated", "invoicedGross", "certifiedGross", "grossExpenses", "supplierPaid", "taxesWithheld", "retention", "liquidatedDamages", "otherDeductions", "recognizedSavings", "outstandingRetention", "taxesAwaitingRemittance", "unpaidCertifiedGross", "totalOutstandingLiabilities", "disbursed", "unprogrammed", "unallocated", "unobligated", "unexpended", "unpaid"];
+const TOTAL_FIELDS = ["appropriated", "programmed", "allocated", "reserved", "obligated", "invoicedGross", "certifiedGross", "grossExpenses", "supplierPaid", "taxesWithheld", "retention", "liquidatedDamages", "otherDeductions", "recognizedSavings", "outstandingRetention", "taxesAwaitingRemittance", "unpaidCertifiedGross", "totalOutstandingLiabilities", "disbursed", "unprogrammed", "unallocated", "unobligated", "unexpended", "unpaid", "divisionAllocatedTotal", "unallocatedParentPool"];
 const emptyTotals = () => Object.fromEntries(TOTAL_FIELDS.map((key) => [key, 0]));
 const totalsFor = (lines) => Object.fromEntries(TOTAL_FIELDS.map((key) => [key, sumMoney(lines, (row) => row[key])]));
 const rates = (row) => ({ ...row, obligationRate: row.appropriated > 0 ? Number((row.obligated / row.appropriated).toFixed(4)) : 0,
   utilisationRate: row.appropriated > 0 ? Number((row.grossExpenses / row.appropriated).toFixed(4)) : 0 });
+
+const rollupOfficeDivisions = (rows) => {
+  const byDivision = new Map();
+  for (const row of rows) {
+    for (const div of row.divisionAllocations ?? []) {
+      const existing = byDivision.get(div.divisionId) ?? {
+        divisionId: div.divisionId,
+        divisionCode: div.divisionCode,
+        divisionName: div.divisionName,
+        allocatedAmount: 0,
+        programmed: 0,
+        reserved: 0,
+        obligated: 0,
+        disbursed: 0,
+        committed: 0,
+        reserveAvailable: 0,
+        programAvailable: 0,
+        statuses: [],
+      };
+      existing.allocatedAmount = sumMoney([existing.allocatedAmount, div.allocatedAmount], (v) => v);
+      existing.programmed = sumMoney([existing.programmed, div.programmed], (v) => v);
+      existing.reserved = sumMoney([existing.reserved, div.reserved], (v) => v);
+      existing.obligated = sumMoney([existing.obligated, div.obligated], (v) => v);
+      existing.disbursed = sumMoney([existing.disbursed, div.disbursed], (v) => v);
+      existing.committed = sumMoney([existing.committed, div.committed], (v) => v);
+      existing.reserveAvailable = sumMoney([existing.reserveAvailable, div.reserveAvailable], (v) => v);
+      existing.programAvailable = sumMoney([existing.programAvailable, div.programAvailable], (v) => v);
+      if (div.status && !existing.statuses.includes(div.status)) existing.statuses.push(div.status);
+      byDivision.set(div.divisionId, existing);
+    }
+  }
+  return [...byDivision.values()];
+};
 
 export const buildLedger = async ({ fiscalYear, fund, departmentId } = {}) => {
   const year = fiscalYearFilter(fiscalYear);
   const where = { status: { [Op.in]: LEDGER_STATUSES } };
   if (year !== null) where.fiscalYear = year;
   if (fund) where.fund = fund;
-  if (departmentId != null && departmentId !== "" && Number.isFinite(Number(departmentId))) where.departmentId = Number(departmentId);
+  let divisionFilterId = null;
+  if (departmentId != null && departmentId !== "" && Number.isFinite(Number(departmentId))) {
+    const requestedDept = await Department.findByPk(Number(departmentId), {
+      attributes: ["id", "unitType", "parentDepartmentId"],
+    });
+    if (requestedDept?.unitType === "division" && requestedDept.parentDepartmentId != null) {
+      where.departmentId = Number(requestedDept.parentDepartmentId);
+      divisionFilterId = Number(requestedDept.id);
+    } else {
+      where.departmentId = Number(departmentId);
+    }
+  }
   const appropriations = await Appropriation.findAll({ where, include: [{ model: Department, as: "office" }], order: [["ordinanceNo", "ASC"], ["title", "ASC"]] });
   const replacementMarkers = await SystemSetting.findAll({ where: { key: { [Op.like]: "budget.reenactedReplacement.%" } }, attributes: ["key"] });
   const replacedIds = new Set(replacementMarkers.map((row) => Number(row.key.split(".").at(-1))));
   const ids = appropriations.map((row) => row.id);
   if (!ids.length) return { fiscalYear: year ?? "all", lines: [], offices: [], totals: emptyTotals() };
   const scoped = { appropriationId: { [Op.in]: ids } };
-  const [obligatedMap, programmedMap, entries, reservations] = await Promise.all([
+  const [obligatedMap, programmedMap, entries, reservations, pools] = await Promise.all([
     sumBy(Obligation, { groupColumn: "appropriationId", sumColumn: "amount", where: { ...scoped, ...LIVE_OBLIGATION } }),
     sumBy(AppEntry, { groupColumn: "appropriationId", sumColumn: "abc", where: { ...scoped, status: { [Op.notIn]: RELEASED_APP_STATUSES } } }),
     AppEntry.findAll({ where: scoped, attributes: ["id", "appropriationId"] }),
     Promise.all(ids.map((id) => allocationBalanceFor(id))),
+    Promise.all(ids.map((id) => computeAppropriationUnitPool(id))),
   ]);
   const reservationMap = new Map(reservations.map((row) => [Number(row.appropriationId), row]));
+  const poolMap = new Map(pools.filter(Boolean).map((row) => [Number(row.appropriationId), row]));
   const positions = await projectFinancialPositions(entries.map((row) => row.id));
-  const lines = appropriations.map((appropriation) => {
+  const rawLines = appropriations.map((appropriation) => {
     // An annual ordinance replaces temporary reenacted authority. Keep its
     // historical row visible without adding that authority a second time.
     const superseded = appropriation.type === "reenacted" && appropriation.status === "closed" && replacedIds.has(Number(appropriation.id));
@@ -152,6 +199,7 @@ export const buildLedger = async ({ fiscalYear, fund, departmentId } = {}) => {
     const projects = entries.filter((entry) => Number(entry.appropriationId) === Number(appropriation.id)).map((entry) => positions.get(Number(entry.id))).filter(Boolean);
     const financials = Object.fromEntries(["invoicedGross", "certifiedGross", "grossExpenses", "supplierPaid", "taxesWithheld", "retention", "liquidatedDamages", "otherDeductions", "recognizedSavings", "outstandingRetention", "taxesAwaitingRemittance", "unpaidCertifiedGross"].map((key) => [key, sumMoney(projects, (row) => row[key])]));
     const reservation = reservationMap.get(Number(appropriation.id));
+    const pool = poolMap.get(Number(appropriation.id));
     return rates({ id: appropriation.id, fiscalYear: appropriation.fiscalYear, ordinanceNo: appropriation.ordinanceNo,
       ordinanceDate: appropriation.ordinanceDate, status: appropriation.status, type: appropriation.type, fund: appropriation.fund, expenseClass: appropriation.expenseClass,
       papCode: appropriation.papCode, uacsCode: appropriation.uacsCode, title: appropriation.title, departmentId: appropriation.departmentId,
@@ -163,12 +211,20 @@ export const buildLedger = async ({ fiscalYear, fund, departmentId } = {}) => {
       unobligated: difference(amount, obligated), unexpended: difference(amount, financials.grossExpenses),
       unpaid: Math.max(0, difference(obligated, financials.grossExpenses)),
       totalOutstandingLiabilities: sumMoney([Math.max(0, difference(obligated, financials.grossExpenses), financials.unpaidCertifiedGross), financials.outstandingRetention, financials.taxesAwaitingRemittance], (value) => value),
+      divisionAllocatedTotal: superseded ? 0 : (pool?.divisionAllocatedTotal ?? 0),
+      unallocatedParentPool: superseded ? 0 : (pool?.unallocatedParentPool ?? amount),
+      parentDirectCommitted: pool?.parentDirectCommitted ?? 0,
+      unallocatedParentReserveAvailable: superseded ? 0 : (pool?.unallocatedParentReserveAvailable ?? (appropriation.status === "enacted" ? reservation.unallocatedAvailable : 0)),
+      divisionAllocations: pool?.divisions ?? [],
     });
   });
+  const lines = divisionFilterId != null
+    ? rawLines.filter((row) => (row.divisionAllocations ?? []).some((d) => Number(d.divisionId) === divisionFilterId && cents(d.amount) > 0))
+    : rawLines;
   const offices = [...new Set(lines.map((row) => row.departmentId ?? 0))].map((id) => {
     const rows = lines.filter((row) => (row.departmentId ?? 0) === id);
     return rates({ departmentId: id, departmentCode: rows[0].departmentCode, departmentName: rows[0].departmentName,
-      lineCount: rows.length, ...totalsFor(rows) });
+      lineCount: rows.length, ...totalsFor(rows), divisions: rollupOfficeDivisions(rows) });
   });
   return { fiscalYear: year ?? "all", lines, offices: offices.sort((a, b) => b.unallocated - a.unallocated), totals: totalsFor(lines) };
 };

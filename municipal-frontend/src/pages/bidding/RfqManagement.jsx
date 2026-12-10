@@ -16,6 +16,7 @@ import PageHeader from '../../components/ui/PageHeader'
 import Card from '../../components/ui/Card'
 import Badge from '../../components/ui/Badge'
 import Button from '../../components/ui/Button'
+import InlineAiCopilot from '../../components/ai/InlineAiCopilot'
 import Modal from '../../components/ui/Modal'
 import DocumentSlot from '../../components/ui/DocumentSlot'
 import LargeFormPage from '../../components/ui/LargeFormPage'
@@ -521,6 +522,13 @@ export default function RfqManagement() {
                       <div className="flex min-w-[12rem] flex-wrap items-center gap-1.5">
                         <Button size="table" variant="secondary" onClick={() => setHistoryFor(rfq)}>History / next action</Button>
                         <Button size="table" variant="secondary" onClick={() => setScheduleFor(rfq)}>Schedule / criteria</Button>
+                        <InlineAiCopilot
+                          scopeContext="rfq"
+                          entityId={rfq.id}
+                          entityLabel={`${rfq.referenceNo} — ${rfq.title}`}
+                          buttonLabel="AI Check"
+                          size="table"
+                        />
                         {canPublish && rfq.status === 'draft' && (
                           <Button
                             size="table"

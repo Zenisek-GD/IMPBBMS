@@ -27,6 +27,7 @@ import { permissionsOf } from "../middleware/permissionMiddleware.js";
 import { APP_TRANSITIONS } from "./appWorkflow.js";
 import { PR_TRANSITIONS } from "./prWorkflow.js";
 import { anyPermission, planScope } from "./reportPolicy.js";
+import { departmentFilterValue, getAccessibleDepartmentIds } from "./requisitionRecords.js";
 
 const fiscalYearOf = (row) => fundingYearOf(row) ?? row?.fiscalYear ?? null;
 const rfqYearInclude = fundingIncludes();
@@ -142,7 +143,11 @@ export const buildActionQueue = async ({ user, permissions = permissionsOf(user)
       initialCounts['/app-entries'] = 0;
       jobs.push((async () => {
         const scope = planScope(user, permissions);
-        const where = scope.departmentId != null ? { implementingUnitId: scope.departmentId } : {};
+        let where = {};
+        if (scope.departmentId != null) {
+          const ids = await getAccessibleDepartmentIds({ currentUser: user, permissions });
+          where = { implementingUnitId: departmentFilterValue(ids) };
+        }
         const entries = await AppEntry.findAll({
           where,
           attributes: ["id", "projectTitle", "status", "abc", "createdById", "updatedAt", "fiscalYear"],
@@ -161,10 +166,18 @@ export const buildActionQueue = async ({ user, permissions = permissionsOf(user)
 
     if (permissions.has("pr.view")) {
       jobs.push((async () => {
-        const departments = await Department.findAll({ where: { headUserId: user.id }, attributes: ["id"] });
-        const headed = new Set(departments.map((row) => Number(row.id)));
+        const departments = await Department.findAll({
+          where: { headUserId: user.id },
+          attributes: ["id"],
+          include: [{ model: Department, as: "divisions", attributes: ["id"], where: { status: "active" }, required: false }],
+        });
+        const headed = new Set([
+          ...departments.map((row) => Number(row.id)),
+          ...departments.flatMap((row) => (row.divisions ?? []).map((div) => Number(div.id))),
+        ]);
+        const accessible = await getAccessibleDepartmentIds({ currentUser: user, permissions });
         const broad = anyPermission(permissions, ["pr.certify", "pr.obligate", "pr.certifyCash", "pr.review", "pr.determineMode", "pr.approve", "audit.viewAll"]);
-        const where = broad ? {} : { departmentId: { [Op.in]: [...new Set([user.departmentId, ...headed].filter(Boolean))] } };
+        const where = broad ? {} : { departmentId: { [Op.in]: [...new Set([...accessible, ...headed].filter(Boolean))] } };
         const entries = await PrHeader.findAll({
           where,
           attributes: ["id", "prNumber", "purpose", "status", "totalAmount", "dateRequired", "requesterId", "updatedAt", "departmentId"],
@@ -174,7 +187,7 @@ export const buildActionQueue = async ({ user, permissions = permissionsOf(user)
         for (const entry of entries) {
           const scoped = new Set(permissions);
           if (headed.has(Number(entry.departmentId))) scoped.add("pr.endorse");
-          else if (Number(user.departmentId) !== Number(entry.departmentId)) scoped.delete("pr.endorse");
+          else if (!accessible.includes(Number(entry.departmentId))) scoped.delete("pr.endorse");
           const action = actionableTransition(PR_TRANSITIONS, scoped, entry.status, user.id, entry.requesterId);
           if (action) rows.push(actionItem({
             type: "pr", id: entry.id, title: entry.prNumber, subtitle: entry.purpose || "Purchase requisition",
@@ -327,7 +340,8 @@ export const buildActionQueue = async ({ user, permissions = permissionsOf(user)
           if (transition && !(transition[0] === "approveExecutive" && Number(budget.preparedById) === Number(user.id))) rows.push(actionItem({ type: "budget", id: budget.id, title: budget.title, subtitle: "Annual budget preparation", stage: budget.status, fiscalYear: budget.fiscalYear, dueAt: budget.status === "pendingProvincialReview" ? null : budget.status === "pendingSanggunianAction" ? `${budget.fiscalYear - 1}-12-31` : `${budget.fiscalYear - 1}-10-16`, href: "/budget/preparation", action: transition[1].label, actionLabel: "Open budget" }));
         }
         if (anyPermission(permissions, ["budget.proposeBudget", "budget.prepareExecutive"])) {
-          const proposals = await BudgetProposal.findAll({ where: { ...(permissions.has("budget.prepareExecutive") ? {} : { departmentId: user.departmentId ?? -1 }), status: { [Op.in]: ["draft", "returned"] } }, include: [{ model: ExecutiveBudget, as: "budget" }] });
+          const accessible = await getAccessibleDepartmentIds({ currentUser: user, permissions });
+          const proposals = await BudgetProposal.findAll({ where: { ...(permissions.has("budget.prepareExecutive") ? {} : { departmentId: departmentFilterValue(accessible) }), status: { [Op.in]: ["draft", "returned"] } }, include: [{ model: ExecutiveBudget, as: "budget" }] });
           for (const proposal of proposals) if (["draft", "returned"].includes(proposal.budget?.status)) rows.push(actionItem({ type: "proposal", id: proposal.id, title: proposal.budget.title, subtitle: "Department budget proposal", stage: proposal.status, fiscalYear: proposal.fiscalYear, dueAt: `${proposal.fiscalYear - 1}-07-15`, href: "/budget/preparation", action: "Complete and submit the department proposal", actionLabel: "Open proposal" }));
         }
         if (permissions.has("budget.requestControl")) {

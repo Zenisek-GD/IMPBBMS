@@ -434,6 +434,7 @@ export const AUDIT_ACTIONS = {
   BUDGET_PROCEEDING_RECORDED: "budget.proceeding.recorded",
   // The moment budget stops being a proposal and becomes spendable authority.
   APPROPRIATIONS_RELEASED: "budget.appropriations.released",
+  DIVISION_ALLOCATIONS_UPDATED: "budget.division.allocated",
 
   // ── Document templates and generated documents ────────────────────────────
   // Templates are logged because whoever edits one changes what the
@@ -504,5 +505,22 @@ export const AUDIT_ACTIONS = {
   PAYMENT_RELEASED: "payment.released",
   DSS_AI_BRIEF_GENERATED: "dss.ai.brief.generated",
   DSS_AI_POLICY_QUERIED: "dss.ai.policy.queried",
+  DSS_AI_THREAD_CREATED: "dss.ai.thread.created",
+  DSS_AI_COPILOT_QUERIED: "dss.ai.copilot.queried",
+  DSS_AI_FEEDBACK_RECORDED: "dss.ai.feedback.recorded",
+
+  // ── Market Scoping (RA 12009 Sec. 10) ─────────────────────────────────────
+  MARKET_SCOPING_CREATED: "marketScoping.created",
+  MARKET_SCOPING_UPDATED: "marketScoping.updated",
+  MARKET_SCOPING_SUBMITTED: "marketScoping.submitted",
+  MARKET_SCOPING_RETURNED: "marketScoping.returned",
+  MARKET_SCOPING_VERIFIED: "marketScoping.verified",
+  MARKET_SCOPING_COMPLETED: "marketScoping.completed",
+  MARKET_SCOPING_ARCHIVED: "marketScoping.archived",
+  MARKET_SCOPING_REVISION_CREATED: "marketScoping.revision.created",
+  MARKET_SCOPING_OBSERVATION_EXCLUDED: "marketScoping.observation.excluded",
+  MARKET_SCOPING_EVIDENCE_ATTACHED: "marketScoping.evidence.attached",
+  MARKET_SCOPING_EVIDENCE_REMOVED: "marketScoping.evidence.removed",
+
   PERMISSION_DENIED: "access.denied",
 };

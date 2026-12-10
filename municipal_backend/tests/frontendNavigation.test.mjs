@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { ROLE_NAV, applyRecordPermissions } from '../../municipal-frontend/src/config/navigation.js';
 import { canReadRecordPage } from '../../municipal-frontend/src/config/recordAccess.js';
+import { DSS_ROUTE_CATALOG, canRoleAccessDssRoute, resolveSafeDssRoute } from '../../municipal-frontend/src/config/dssRoutes.js';
 import { ROLE_PERMISSIONS } from '../config/permissionMatrix.js';
 import { landingRouteForRole } from '../../municipal-frontend/src/config/roleLanding.js';
 const requireFrontend = createRequire(new URL('../../municipal-frontend/package.json', import.meta.url));
@@ -59,4 +60,23 @@ test('custom budget viewers can discover budget controls without gaining request
   assert.equal(canReadRecordPage('/budget/controls', ['budget.view']), true);
   assert.equal(canReadRecordPage('/budget/controls', []), false);
   assert.equal(applyRecordPermissions(sections, []).length, 0);
+});
+
+test('DSS deep-link catalog matches App.jsx routes and blocks unauthorized role links', () => {
+  for (const [pathKey, cfg] of Object.entries(DSS_ROUTE_CATALOG)) {
+    assert.ok(routes.has(pathKey), `DSS route ${pathKey} missing in App.jsx`);
+    const appGuard = routes.get(pathKey);
+    if (appGuard?.permission) {
+      assert.equal(cfg.permission, appGuard.permission);
+    } else if (appGuard?.roles?.length) {
+      for (const roleKey of cfg.allow) {
+        assert.ok(appGuard.roles.includes(roleKey), `DSS_ROUTE_CATALOG allows ${roleKey} on ${pathKey}, but App.jsx does not`);
+      }
+    }
+  }
+  const budgetPerms = ROLE_PERMISSIONS.budgetOfficer ?? [];
+  assert.equal(canRoleAccessDssRoute('/secretariat/rfq', 'budgetOfficer', budgetPerms), false);
+  assert.equal(resolveSafeDssRoute('/bidding', 'budgetOfficer', budgetPerms), null);
+  assert.equal(resolveSafeDssRoute('/bidding', 'hope', ROLE_PERMISSIONS.hope ?? []), '/secretariat/rfq');
+  assert.equal(resolveSafeDssRoute('/budget/unexpended', 'budgetOfficer', budgetPerms), '/budget/unexpended');
 });

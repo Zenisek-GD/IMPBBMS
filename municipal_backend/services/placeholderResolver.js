@@ -2,14 +2,29 @@ import { Award, Rfq, Bid } from "../models/biddingModel.js";
 import { Contract, Delivery } from "../models/contractModel.js";
 import { PrHeader, PrLineItem } from "../models/prModel.js";
 import { AppEntry } from "../models/appEntryModel.js";
+import {
+  MarketScoping,
+  MarketScopingItem,
+  MarketScopingMethod,
+  MarketScopingSupplier,
+  MarketScopingObservation,
+  MarketScopingAssessment,
+  MarketScopingRisk,
+  MarketScopingReview,
+  MarketScopingEvidence,
+} from "../models/marketScopingModel.js";
+import { Document, DOCUMENT_METADATA_ATTRIBUTES } from "../models/documentModel.js";
 import { Vendor } from "../models/vendorModel.js";
 import { ProcurementMode } from "../models/procurementModeModel.js";
 import { Department } from "../models/departmentModel.js";
 import { User } from "../models/userModel.js";
 import { Role } from "../models/roleModel.js";
 import { getLguProfile } from "../models/systemSettingModel.js";
+import { getAccessibleDepartmentIds } from "./requisitionRecords.js";
 import { entityRefFor, manualFieldsFor } from "./documentTypes.js";
 import { amountInWords, formatPeso, formatDate, formatLongDate } from "./amountInWords.js";
+import { buildMarketScopingContext } from "./marketScopingFormBuilder.js";
+import { CENTRAL_VIEW_PERMISSIONS } from "./marketScopingService.js";
 
 // ── FROM RECORDS TO PLACEHOLDER VALUES ───────────────────────────────────────
 // The point of the whole module: an officer should never retype a supplier's
@@ -157,6 +172,42 @@ const loadPr = (id) =>
       { model: User, as: "cashCertifiedBy" },
       { model: ProcurementMode, as: "procurementMode" },
       { model: AppEntry, as: "appEntry" },
+    ],
+  });
+
+export const loadMarketScopingForForm = (id) =>
+  MarketScoping.findByPk(id, {
+    include: [
+      { model: Department, as: "department" },
+      { model: User, as: "createdBy", attributes: ["id", "name"], include: [{ model: Role, attributes: ["key", "name"] }] },
+      { model: User, as: "conductedBy", attributes: ["id", "name"], include: [{ model: Role, attributes: ["key", "name"] }] },
+      { model: User, as: "verifiedBy", attributes: ["id", "name"], include: [{ model: Role, attributes: ["key", "name"] }] },
+      { model: User, as: "completedBy", attributes: ["id", "name"], include: [{ model: Role, attributes: ["key", "name"] }] },
+      { model: AppEntry, as: "appEntry", attributes: ["id", "projectTitle", "planStage", "planCycle", "status"] },
+      { model: MarketScopingItem, as: "items" },
+      { model: MarketScopingMethod, as: "methods" },
+      { model: MarketScopingSupplier, as: "suppliers" },
+      {
+        model: MarketScopingObservation,
+        as: "observations",
+        include: [{ model: MarketScopingSupplier, as: "supplier", attributes: ["id", "supplierName"] }],
+      },
+      { model: MarketScopingAssessment, as: "assessment" },
+      { model: MarketScopingRisk, as: "risks" },
+      {
+        model: MarketScopingReview,
+        as: "reviews",
+        include: [{ model: User, as: "reviewer", attributes: ["id", "name"] }],
+      },
+      {
+        model: MarketScopingEvidence,
+        as: "evidenceLinks",
+        include: [
+          { model: Document, as: "document", attributes: DOCUMENT_METADATA_ATTRIBUTES },
+          { model: MarketScopingSupplier, as: "relatedSupplier", attributes: ["id", "supplierName"] },
+          { model: MarketScopingMethod, as: "relatedMethod", attributes: ["id", "methodType"] },
+        ],
+      },
     ],
   });
 
@@ -387,13 +438,54 @@ export const resolvePlaceholders = async ({
     title = `${record.prNumber} — ${record.purpose ?? "Purchase Request"}`;
   }
 
+  if (expectedRef === "marketScoping") {
+    record = await loadMarketScopingForForm(entityId);
+    if (!record) return { error: "That market scoping study does not exist." };
+
+    const userPerms = new Set(
+      (currentUser?.Role?.Permissions ?? []).map((p) => (typeof p === "string" ? p : p?.key))
+    );
+    const hasCentralView = CENTRAL_VIEW_PERMISSIONS.some((perm) => userPerms.has(perm));
+    const accessibleIds = await getAccessibleDepartmentIds({ currentUser, permissions: userPerms });
+    if (
+      currentUser &&
+      !hasCentralView &&
+      record.departmentId != null &&
+      !accessibleIds.includes(Number(record.departmentId))
+    ) {
+      return { error: "You do not have access to generate a form for another department's market scoping study." };
+    }
+
+    const headId = record.department?.headUserId ?? record.department?.parentDepartment?.headUserId ?? null;
+    const departmentHead = headId
+      ? await User.findByPk(headId, { attributes: ["id", "name"] })
+      : null;
+
+    const msContext = buildMarketScopingContext(record, {
+      lgu,
+      currentUser,
+      departmentHead,
+      manualValues: manual,
+      documentNo,
+      now,
+    });
+    context = { ...context, ...msContext };
+    title = `${record.referenceNo} v${record.version ?? 1} — ${record.projectName || record.title}`;
+  }
+
   // `other` attaches to anything or nothing; it gets the base context and
   // whatever the template's own extra fields supply.
   if (expectedRef === "any") {
     title = manual.title || "Official document";
   }
 
-  return { context: { ...context, ...manual }, record, title, signatory: lce };
+  // Only merge non-empty manual overrides over resolved record values so blank
+  // optional fields (like approving officer) preserve database-resolved defaults.
+  const mergedManual = Object.fromEntries(
+    Object.entries(manual).filter(([key, val]) => String(val ?? "").trim() !== "" || !(key in context))
+  );
+
+  return { context: { ...context, ...mergedManual }, record, title, signatory: lce };
 };
 
 export { escapeHtml };

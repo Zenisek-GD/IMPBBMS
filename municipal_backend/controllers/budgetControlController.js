@@ -37,11 +37,12 @@ export const listBudgetControls = async (req, res) => {
     AppEntry.findAll({ where: { ...where, planCycle: "final", status: { [Op.in]: ["approved", "locked", "cancelled"] } }, attributes: ["id", "projectTitle", "fiscalYear", "appropriationId", "implementingUnitId", "status", "abc", "aipEntryId"] }),
     User.findAll({ attributes: ["id", "name"] }),
     Appropriation.findAll({ where, order: [["id", "ASC"]] }),
-    Department.findAll({ attributes: ["id", "name"] }),
+    Department.findAll({ attributes: ["id", "name", "unitType", "parentDepartmentId"] }),
     fiscalYear === null ? [] : Appropriation.findAll({ where: { fiscalYear: fiscalYear - 1, status: "enacted", type: { [Op.in]: ["annual", "supplemental"] } }, order: [["id", "ASC"]] }),
   ]);
   const names = new Map(people.map((user) => [user.id, user.name]));
   const departmentNames = new Map(departments.map(row => [row.id, row.name]));
+  const departmentMeta = new Map(departments.map((row) => [row.id, row]));
   const positions = await projectFinancialPositions(projects.map(row => row.id));
   const sourceById = new Map(appropriations.map(row => [row.id, row]));
   const enriched = [];
@@ -49,7 +50,10 @@ export const listBudgetControls = async (req, res) => {
     const source = sourceById.get(row.appropriationId);
     const aip = row.aipEntryId ? await AipEntry.findByPk(row.aipEntryId) : null;
     const goal = aip?.developmentGoalId ? await DevelopmentGoal.findByPk(aip.developmentGoalId) : null;
-    enriched.push({ ...row.toJSON(), fund: source?.fund, expenseClass: source?.expenseClass, sector: goal?.sector ?? null, departmentId: source?.departmentId, departmentName: departmentNames.get(source?.departmentId), appropriationTitle: source?.title, appropriationStatus: source?.status, financials: positions.get(row.id), approvedTransferable: await transferableProjectBalance(row.id) });
+    const unit = departmentMeta.get(row.implementingUnitId);
+    const parentName = departmentNames.get(source?.departmentId);
+    const unitLabel = unit?.unitType === "division" && parentName ? `${parentName} / ${unit.name}` : (unit?.name ?? parentName);
+    enriched.push({ ...row.toJSON(), fund: source?.fund, expenseClass: source?.expenseClass, sector: goal?.sector ?? null, departmentId: source?.departmentId, departmentName: parentName, implementingUnitName: unitLabel, unitType: unit?.unitType ?? "department", appropriationTitle: source?.title, appropriationStatus: source?.status, financials: positions.get(row.id), approvedTransferable: await transferableProjectBalance(row.id) });
   }
   const lines = [];
   for (const row of appropriations) lines.push({ ...row.toJSON(), departmentName: departmentNames.get(row.departmentId), ...await allocationBalanceFor(row.id) });

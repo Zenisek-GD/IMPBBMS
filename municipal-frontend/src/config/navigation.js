@@ -41,6 +41,7 @@ const sharedRecordLinks = [
   { label: 'Budget Preparation', href: '/budget/preparation', icon: Landmark },
   { label: 'Allocations & Transfers', href: '/budget/controls', icon: PiggyBank },
   { label: 'Appropriation Ledger', href: '/budget/appropriations', icon: Landmark },
+  { label: 'Market Scoping', href: '/market-scoping', icon: TrendingUp },
   { label: 'Annual Procurement Plan', href: '/app-entries', icon: ClipboardList },
   { label: 'Purchase Requisitions', href: '/purchase-requisitions', icon: FileText },
   { label: 'Invoices', href: '/invoices', icon: Receipt },
@@ -175,11 +176,11 @@ export const ROLE_NAV = {
     sections: [
       { items: [{ label: 'BAC Chair Dashboard', href: '/bac-chair', icon: LayoutDashboard, shortcut: 'Alt+1' }] },
       {
-        // GPM, "Responsibilities of the BAC" item iv: determining the
-        // eligibility of prospective bidders is the committee's act. The
-        // Secretariat assembles and checks the file; the Chair rules on it.
         heading: 'Eligibility',
-        items: [{ label: 'Bidder Eligibility', href: '/secretariat/vendors', icon: Users, shortcut: 'Alt+2' }],
+        items: [
+          { label: 'Bidder Eligibility', href: '/secretariat/vendors', icon: Users, shortcut: 'Alt+2' },
+          { label: 'Market Scoping', href: '/market-scoping', icon: TrendingUp },
+        ],
       },
       {
         // Bid opening, scoring, post-qualification and the award recommendation
@@ -221,7 +222,10 @@ export const ROLE_NAV = {
       { items: [{ label: 'BAC Vice-Chair Dashboard', href: '/bac-chair', icon: LayoutDashboard, shortcut: 'Alt+1' }] },
       {
         heading: 'Eligibility',
-        items: [{ label: 'Bidder Eligibility', href: '/secretariat/vendors', icon: Users, shortcut: 'Alt+2' }],
+        items: [
+          { label: 'Bidder Eligibility', href: '/secretariat/vendors', icon: Users, shortcut: 'Alt+2' },
+          { label: 'Market Scoping', href: '/market-scoping', icon: TrendingUp },
+        ],
       },
       {
         heading: 'Bidding',
@@ -274,6 +278,7 @@ export const ROLE_NAV = {
       {
         heading: 'Planning',
         items: [
+          { label: 'Market Scoping', href: '/market-scoping', icon: TrendingUp },
           { label: 'APP Consolidation', href: '/app-entries', icon: ClipboardList, shortcut: 'Alt+2' },
           { label: 'PR Review', href: '/purchase-requisitions', icon: FileText, shortcut: 'Alt+3' },
         ],
@@ -407,7 +412,10 @@ export const ROLE_NAV = {
           // An office's year starts here, not at the APP: it asks for money
           // first, and only plans procurement against what it was granted.
           { label: 'Budget Proposal', href: '/budget/preparation', icon: Landmark, shortcut: 'Alt+2' },
+          { label: 'Appropriation Register', href: '/budget/appropriations', icon: ScrollText },
+          { label: 'Budget Utilisation', href: '/budget/unexpended', icon: TrendingUp },
           { label: 'Development Plan & AIP', href: '/planning', icon: ListTree, shortcut: 'Alt+3' },
+          { label: 'Market Scoping', href: '/market-scoping', icon: TrendingUp },
           { label: 'APP Entries', href: '/app-entries', icon: ClipboardList, shortcut: 'Alt+4' },
           { label: 'Purchase Requisitions', href: '/purchase-requisitions', icon: FileText, shortcut: 'Alt+5' },
           { label: 'Official Documents', href: '/documents', icon: Stamp },
@@ -434,7 +442,10 @@ export const ROLE_NAV = {
           // An office's year starts here, not at the APP: it asks for money
           // first, and only plans procurement against what it was granted.
           { label: 'Budget Proposal', href: '/budget/preparation', icon: Landmark, shortcut: 'Alt+2' },
+          { label: 'Appropriation Register', href: '/budget/appropriations', icon: ScrollText },
+          { label: 'Budget Utilisation', href: '/budget/unexpended', icon: TrendingUp },
           { label: 'Development Plan & AIP', href: '/planning', icon: ListTree, shortcut: 'Alt+3' },
+          { label: 'Market Scoping', href: '/market-scoping', icon: TrendingUp },
           { label: 'APP Entries', href: '/app-entries', icon: ClipboardList, shortcut: 'Alt+4' },
           { label: 'Purchase Requisitions', href: '/purchase-requisitions', icon: FileText, shortcut: 'Alt+5' },
           { label: 'Official Documents', href: '/documents', icon: Stamp },

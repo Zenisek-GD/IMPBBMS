@@ -4,7 +4,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { Plus, KeyRound, CheckCircle2, AlertCircle } from 'lucide-react'
 import * as usersApi from '../../api/users'
-import { fetchDepartments } from '../../api/departments'
+import { fetchDepartments, formatOfficeHierarchyLabel } from '../../api/departments'
 import { emailSchema, passwordSchema } from '../../config/validation'
 import { useAuth } from '../../context/useAuth'
 import DashboardPage from '../../components/ui/DashboardPage'
@@ -131,7 +131,7 @@ function UserFormModal({ title, roles, departments, defaultValues, onSubmit, onC
               .filter((department) => department.status === 'active')
               .map((department) => (
                 <option key={department.id} value={department.id}>
-                  {department.code} — {department.name}
+                  {formatOfficeHierarchyLabel(department)}
                 </option>
               ))}
           </select>
@@ -212,7 +212,7 @@ export default function AdminUsers() {
         label: 'All departments',
         options: departments
           .filter((department) => department.status === 'active')
-          .map((department) => ({ value: String(department.id), label: department.name })),
+          .map((department) => ({ value: String(department.id), label: formatOfficeHierarchyLabel(department) })),
       },
       {
         key: 'status',

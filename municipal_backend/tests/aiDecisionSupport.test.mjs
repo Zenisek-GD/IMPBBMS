@@ -11,6 +11,7 @@ import {
 } from "../services/dssRiskEngine.js";
 import {
   loadStatutoryCorpus,
+  buildDynamicPolicyContextChunks,
   rankPolicyChunks,
   cosineSimilarity,
   MIN_GROUNDING_SCORE,
@@ -18,13 +19,19 @@ import {
 import {
   sanitizeDssPayloadForAi,
   verifyCitations,
+  verifyInlineProseCitationsAndTerms,
   verifyBriefNumericGrounding,
   detectProhibitedPolicyIntent,
   findCachedExecutiveBrief,
   generateExecutiveBrief,
   answerPolicyQuestion,
+  selectModelTier,
+  runAgenticAdvisoryTurn,
+  computeDivisionReallocationOpportunities,
   resetModelCircuitBreakers,
+  MAX_AGENT_TOOL_HOPS,
 } from "../services/geminiDssService.js";
+import { executeAiTool, AI_TOOL_DECLARATIONS } from "../services/aiToolsRegistry.js";
 
 after(async () => {
   try {
@@ -927,6 +934,51 @@ test("generateExecutiveBrief fails over on transient 503 and falls back determin
   assert.equal(degraded.model, "deterministic-fallback");
   assert.ok(degraded.priorities.length >= 1);
   assert.ok(degraded.citations.length >= 1);
+
+  // Role-aware route filtering: budgetOfficer NEVER receives /bidding or /secretariat/rfq
+  const budgetDegraded = await generateExecutiveBrief({
+    fiscalYear: 2026,
+    roleKey: "budgetOfficer",
+    dssOverview: {
+      fiscalYear: 2026,
+      headline: { totalAppropriated: 10_000_000, totalObligated: 2_000_000, totalGrossExpenses: 1_000_000, utilisationRatio: 0.1 },
+      departmentFlags: [],
+      suppliers: [],
+      competition: { averageBiddersPerProcurement: 1, singleBidderProcurements: 1 },
+      riskSignals: {
+        daysToYearEnd: 22,
+        summary: { total: 2, high: 1, medium: 1, low: 0 },
+        reversionRisks: [{ severity: "high", departmentCode: "IT", title: "IT MOOE", abc: 2_000_000, revertsAtYearEnd: true, daysToYearEnd: 22, estimatedRemainingDays: 45, stageLabel: "Unprogrammed", ruleRef: "LGC Sec. 322" }],
+        splittingRisks: [],
+        biddingRisks: [{ severity: "medium", type: "singleBidderTender", referenceNo: "RFQ-1", ruleRef: "IRR Sec. 65" }],
+        operationalRisks: [{ severity: "high", type: "pendingProtest", referenceNo: "RFQ-1", ruleRef: "IRR Sec. 84" }],
+      },
+    },
+    user: { id: 4, name: "Budget Officer", Role: { key: "budgetOfficer", name: "Budget Officer" } },
+    deps: {
+      env: { GEMINI_ENABLED: "true", GEMINI_API_KEY: "test-key", GEMINI_MODEL: "gemini-3.6-flash", GEMINI_FALLBACK_MODELS: "" },
+      aiClient: {
+        models: {
+          generateContent: async () => {
+            const err = new Error("503 UNAVAILABLE");
+            err.status = 503;
+            throw err;
+          },
+        },
+      },
+      loadChunks: async () => corpus,
+      findCached: async () => null,
+      saveLog: async (r) => r,
+      writeAudit: async () => null,
+    },
+  });
+  for (const p of budgetDegraded.priorities) {
+    assert.notEqual(p.targetRoute, "/bidding");
+    assert.notEqual(p.targetRoute, "/secretariat/rfq");
+    assert.notEqual(p.targetRoute, "/evaluation");
+    assert.notEqual(p.targetRoute, "/protests");
+    assert.notEqual(p.targetRoute, "/contracts");
+  }
 });
 
 test("HTTP AI DSS routes enforce authentication (401) and block unauthorized roles (403) including history endpoint", async (t) => {
@@ -1027,4 +1079,569 @@ test("findCachedExecutiveBrief hydrates matching cached briefs without calling G
   });
   assert.equal(hit.cached, true);
   assert.equal(hit.executiveSummary, "Cached brief summary");
+});
+
+// ── 8. Advanced AI DSS (AI-01..AI-05): RRF, Tier Routing, Tools, Agentic Loop & HTTP RBAC ─
+
+test("RRF hybrid retrieval attaches rrfScore/lexRank/vecRank and dynamic policy chunks inject live thresholds", () => {
+  const dynamic = buildDynamicPolicyContextChunks({
+    lgu: { lguType: "municipality", incomeClass: "2nd", capitalizationThreshold: 50_000 },
+    marketScopingPolicy: { gateMode: "mandatoryAboveThreshold", mandatoryThresholdAbc: 200_000, abcVarianceWarningPct: 15, validityDays: 180 },
+  });
+  assert.equal(dynamic.length, 2);
+  assert.match(dynamic[0].content, /400,000/);
+  assert.match(dynamic[1].content, /mandatoryAboveThreshold/);
+
+  const chunks = [
+    {
+      chunkKey: "c1",
+      law: "RA 12009 IRR",
+      sectionRef: "IRR Sec. 51.1",
+      title: "Mandatory Pre-Bid Conference",
+      topicTags: ["pre-bid", "3000000"],
+      content: "Mandatory pre-bid conference applies at 3,000,000 ABC or above.",
+      embeddingVector: [1, 0],
+    },
+    {
+      chunkKey: "c2",
+      law: "RA 7160 (LGC)",
+      sectionRef: "LGC Sec. 322",
+      title: "Reversion of Unexpended Balances",
+      topicTags: ["reversion", "mooe"],
+      content: "Unexpended MOOE balances revert to the general fund on December 31.",
+      embeddingVector: [0, 1],
+    },
+  ];
+
+  const rrf = rankPolicyChunks("Mandatory pre-bid conference threshold", chunks, {
+    queryEmbedding: [0.95, 0.31],
+  });
+  assert.equal(rrf.fusionMethod, "rrf+weighted");
+  assert.equal(rrf.chunks[0].chunkKey, "c1");
+  assert.equal(rrf.chunks[0].lexRank, 1);
+  assert.equal(rrf.chunks[0].vecRank, 1);
+  assert.ok(rrf.chunks[0].rrfScore > 0.9);
+});
+
+test("selectModelTier routes quick lookups to fast tier and What-If / multi-turn queries to deep tier", () => {
+  assert.equal(selectModelTier({ scopeContext: "dss", question: "What is our SVP ceiling?" }), "fast");
+  assert.equal(selectModelTier({ scopeContext: "marketScoping", question: "Audit this study's ABC variance." }), "fast");
+  assert.equal(selectModelTier({ scopeContext: "dss", question: "Simulate shifting ₱150,000 from Division A to Division B." }), "deep");
+  assert.equal(selectModelTier({ scopeContext: "dss", question: "What about Capital Outlay?", hasHistory: true }), "deep");
+  assert.equal(selectModelTier({ scopeContext: "appropriation", question: "Can we transfer surplus to Road Maintenance?" }), "deep");
+});
+
+test("aiToolsRegistry: read-only guard, centavo-exact simulate_budget_shift, and RBAC 403 enforcement", async () => {
+  assert.equal(AI_TOOL_DECLARATIONS.length, 8);
+  const prToolDecl = AI_TOOL_DECLARATIONS.find((d) => d.name === "get_pr_bottlenecks_and_splitting");
+  assert.ok(prToolDecl);
+  assert.doesNotMatch(prToolDecl.description, /54\.1/);
+  assert.match(prToolDecl.description, /IRR Sec\. 22/);
+
+  // Unknown/mutation tool rejected immediately
+  const bad = await executeAiTool("approve_award_now", {}, { req: { permissions: new Set(["audit.viewAll"]) } });
+  assert.equal(bad.ok, false);
+  assert.match(bad.error, /Unknown or unauthorized/i);
+
+  const mockPool = {
+    appropriationId: 42,
+    fiscalYear: 2026,
+    departmentId: 10,
+    amount: 1_000_000,
+    divisionAllocatedTotal: 700_000,
+    unallocatedParentPool: 300_000,
+    parentDirectProgrammed: 50_000,
+    parentDirectReserved: 50_000,
+    parentDirectCommitted: 50_000,
+    divisionsById: new Map([
+      [11, { divisionId: 11, divisionCode: "ENGR-ROADS", divisionName: "Roads", amount: 500_000, status: "active", programmed: 100_000, reserved: 100_000, committed: 100_000 }],
+      [12, { divisionId: 12, divisionCode: "ENGR-BLDG", divisionName: "Buildings", amount: 200_000, status: "active", programmed: 190_000, reserved: 190_000, committed: 190_000 }],
+    ]),
+  };
+
+  // Cross-department user denied 403
+  const forbidden = await executeAiTool(
+    "simulate_budget_shift",
+    { appropriationId: 42, fromUnitId: "11", toUnitId: "12", amount: 100_000 },
+    { req: { currentUser: { id: 9, departmentId: 99 }, permissions: new Set(["dss.aiCopilot"]) } },
+    { computeAppropriationUnitPool: async () => mockPool, getAccessibleDepartmentIds: async () => [99] }
+  );
+  assert.equal(forbidden.ok, false);
+  assert.equal(forbidden.statusCode, 403);
+
+  // Feasible centavo-exact shift from Division 11 (500k, floor 100k -> surplus 400k) to Division 12
+  const feasible = await executeAiTool(
+    "simulate_budget_shift",
+    { appropriationId: 42, fromUnitId: "11", toUnitId: "12", amount: 150_000.55 },
+    { req: { currentUser: { id: 2 }, permissions: new Set(["budget.manageAppropriations"]) } },
+    { computeAppropriationUnitPool: async () => mockPool }
+  );
+  assert.equal(feasible.ok, true);
+  assert.equal(feasible.result.simulatedOnly, true);
+  assert.equal(feasible.result.noDatabaseChanges, true);
+  assert.equal(feasible.result.feasible, true);
+  assert.equal(feasible.result.after.fromUnit.allocated, 349_999.45);
+  assert.equal(feasible.result.after.toUnit.allocated, 350_000.55);
+
+  // Infeasible shift violating committed floor (450k > 400k surplus)
+  const infeasible = await executeAiTool(
+    "simulate_budget_shift",
+    { appropriationId: 42, fromUnitId: "11", toUnitId: "12", amount: 450_000 },
+    { req: { currentUser: { id: 2 }, permissions: new Set(["budget.manageAppropriations"]) } },
+    { computeAppropriationUnitPool: async () => mockPool }
+  );
+  assert.equal(infeasible.ok, true);
+  assert.equal(infeasible.result.feasible, false);
+  assert.match(infeasible.result.reason, /Infeasible/i);
+});
+
+test("computeDivisionReallocationOpportunities flags under-utilized surplus vs tight divisions deterministically", () => {
+  const opps = computeDivisionReallocationOpportunities([
+    {
+      appropriationId: 5,
+      ordinanceNo: "Ord-2026-01",
+      departmentCode: "ENGR",
+      divisionAllocations: [
+        { divisionId: 11, divisionCode: "ENGR-A", allocatedAmount: 1_000_000, committed: 100_000 },
+        { divisionId: 12, divisionCode: "ENGR-B", allocatedAmount: 500_000, committed: 460_000 },
+      ],
+    },
+  ]);
+  assert.equal(opps.length, 1);
+  assert.equal(opps[0].fromDivisionCode, "ENGR-A");
+  assert.equal(opps[0].toDivisionCode, "ENGR-B");
+  assert.equal(opps[0].shiftableSurplus, 900_000);
+});
+
+test("runAgenticAdvisoryTurn executes multi-hop tool loop, streams SSE tokens, verifies citations, and bounds hops", async () => {
+  const corpus = loadStatutoryCorpus();
+  const events = [];
+  let modelStep = 0;
+
+  const mockAiClient = {
+    models: {
+      generateContentStream: async () => {
+        modelStep += 1;
+        if (modelStep === 1) {
+          return (async function* () {
+            yield {
+              functionCalls: [
+                {
+                  name: "simulate_budget_shift",
+                  args: { appropriationId: 42, fromUnitId: "11", toUnitId: "12", amount: 150_000 },
+                },
+              ],
+            };
+          })();
+        }
+        return (async function* () {
+          yield { text: "Simulation complete under LGC Sec. 336: " };
+          yield { text: "shifting ₱150,000 is feasible with zero database writes." };
+        })();
+      },
+    },
+  };
+
+  const result = await runAgenticAdvisoryTurn({
+    question: "What-if we simulate shifting ₱150,000 from Division 11 to Division 12 under Appropriation #42?",
+    fiscalYear: 2026,
+    user: { id: 2, name: "Budget Officer", Role: { key: "budgetOfficer", name: "Budget Officer" } },
+    req: { currentUser: { id: 2 }, permissions: new Set(["budget.view"]) },
+    onEvent: (ev) => events.push(ev),
+    deps: {
+      env: { GEMINI_ENABLED: "true", GEMINI_API_KEY: "test-key", GEMINI_MODEL: "gemini-3.6-flash" },
+      aiClient: mockAiClient,
+      loadChunks: async () => corpus,
+      executeAiTool: async (name) => ({
+        ok: true,
+        tool: name,
+        label: "Running Centavo-Exact What-If Budget Shift Simulation",
+        durationMs: 12,
+        result: { simulatedOnly: true, feasible: true, shiftAmount: 150_000 },
+      }),
+    },
+  });
+
+  assert.equal(result.refused, false);
+  assert.equal(result.modelTier, "deep");
+  assert.equal(result.technicalTrace.toolHopsUsed, 1);
+  assert.equal(result.technicalTrace.toolsInvoked.length, 1);
+  assert.equal(result.technicalTrace.toolsInvoked[0].tool, "simulate_budget_shift");
+  assert.equal(result.technicalTrace.verification.numericCheck.passed, true);
+  assert.ok(events.some((e) => e.type === "tool" && e.data.phase === "start"));
+  assert.ok(events.some((e) => e.type === "tool" && e.data.phase === "done"));
+  assert.ok(events.some((e) => e.type === "token"));
+  assert.ok(events.some((e) => e.type === "complete"));
+
+  // Verify 4-hop cap stops runaway tool-calling models cleanly
+  let infiniteCalls = 0;
+  const capped = await runAgenticAdvisoryTurn({
+    question: "Simulate shifting ₱50,000 across divisions under LGC Sec. 336.",
+    fiscalYear: 2026,
+    user: { id: 2, name: "Budget Officer", Role: { key: "budgetOfficer", name: "Budget Officer" } },
+    req: { currentUser: { id: 2 }, permissions: new Set(["budget.view"]) },
+    deps: {
+      env: { GEMINI_ENABLED: "true", GEMINI_API_KEY: "test-key", GEMINI_MODEL: "gemini-3.6-flash" },
+      aiClient: {
+        models: {
+          generateContent: async () => {
+            infiniteCalls += 1;
+            if (infiniteCalls <= MAX_AGENT_TOOL_HOPS) {
+              return { functionCalls: [{ name: "search_statutory_policy", args: { query: "LGC Sec. 336" } }] };
+            }
+            return { text: "Final synthesis after reaching tool cap under LGC Sec. 336." };
+          },
+        },
+      },
+      loadChunks: async () => corpus,
+      executeAiTool: async (name) => ({ ok: true, tool: name, label: name, durationMs: 2, result: { chunks: [] } }),
+    },
+  });
+  assert.equal(capped.technicalTrace.toolHopsUsed, MAX_AGENT_TOOL_HOPS);
+  assert.match(capped.answer, /Final synthesis/);
+});
+
+test("runAgenticAdvisoryTurn blocks unauthorized inline co-pilot IDOR BEFORE calling Gemini", async () => {
+  const corpus = loadStatutoryCorpus();
+  let geminiTouched = false;
+
+  await assert.rejects(
+    () =>
+      runAgenticAdvisoryTurn({
+        question: "Audit this Market Scoping study.",
+        scopeContext: "marketScoping",
+        entityId: 77,
+        fiscalYear: 2026,
+        user: { id: 8, name: "Requester", Role: { key: "departmentRequester", name: "Department Requester" } },
+        req: { currentUser: { id: 8, departmentId: 10 }, permissions: new Set(["dss.aiCopilot"]) },
+        deps: {
+          env: { GEMINI_ENABLED: "true", GEMINI_API_KEY: "test-key" },
+          aiClient: {
+            models: {
+              generateContent: async () => {
+                geminiTouched = true;
+                return { text: "Should never run" };
+              },
+            },
+          },
+          loadChunks: async () => corpus,
+          executeAiTool: async () => ({
+            ok: false,
+            tool: "get_market_scoping_diagnostics",
+            statusCode: 403,
+            durationMs: 1,
+            error: "Access denied: requested record is outside your authorized department or division scope.",
+          }),
+        },
+      }),
+    (err) => (err?.status ?? err?.statusCode) === 403
+  );
+  assert.equal(geminiTouched, false);
+});
+
+test("HTTP AI-03 routes enforce RBAC on /dss/methodology, /dss/ai/threads, and /dss/ai/copilot(+stream)", async (t) => {
+  const express = (await import("express")).default;
+  const insightRoutes = (await import("../routes/insightRoutes.js")).default;
+  const { errorHandler, wrapRouterStack } = await import("../middleware/asyncHandler.js");
+  const { User } = await import("../models/userModel.js");
+  const { MarketScoping } = await import("../models/marketScopingModel.js");
+  const { credentialStamp } = await import("../middleware/permissionMiddleware.js");
+
+  const vendorUser = {
+    id: 199,
+    name: "Vendor User",
+    email: "vendor199@test.local",
+    password: "hash",
+    roleId: 14,
+    departmentId: null,
+    status: "active",
+    Role: { key: "vendor", name: "Vendor", Permissions: [{ key: "bidding.submitBid" }] },
+  };
+  const requesterUser = {
+    id: 198,
+    name: "Dept A Requester",
+    email: "req198@test.local",
+    password: "hash",
+    roleId: 11,
+    departmentId: 10,
+    status: "active",
+    Role: {
+      key: "departmentRequester",
+      name: "Department Requester",
+      Permissions: [{ key: "dss.aiCopilot" }, { key: "dss.viewMethodology" }],
+    },
+  };
+
+  t.mock.method(User, "findByPk", async (id) => {
+    if (id === 199) return vendorUser;
+    if (id === 198) return requesterUser;
+    return null;
+  });
+  t.mock.method(MarketScoping, "findByPk", async (id) =>
+    Number(id) === 555 ? { id: 555, departmentId: 20, fiscalYear: 2026 } : null
+  );
+
+  let activeSession = {};
+  const app = express();
+  app.use(express.json());
+  app.use((req, _res, next) => {
+    req.session = activeSession;
+    next();
+  });
+  wrapRouterStack(insightRoutes);
+  app.use("/api", insightRoutes);
+  app.use(errorHandler);
+
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise((resolve) => server.once("listening", resolve));
+  try {
+    const base = `http://127.0.0.1:${server.address().port}/api`;
+    const headers = { "Content-Type": "application/json", Connection: "close" };
+
+    // Unauthenticated -> 401
+    activeSession = {};
+    assert.equal((await fetch(`${base}/dss/methodology`, { headers })).status, 401);
+    assert.equal((await fetch(`${base}/dss/ai/threads`, { headers })).status, 401);
+    assert.equal((await fetch(`${base}/dss/ai/copilot`, { method: "POST", headers, body: JSON.stringify({}) })).status, 401);
+
+    // Vendor -> 403 across all AI endpoints
+    const now = Date.now();
+    activeSession = {
+      userId: 199,
+      authAt: now,
+      loginSessionExpiresAt: now + 30 * 60_000,
+      credentialHash: credentialStamp(vendorUser),
+    };
+    assert.equal((await fetch(`${base}/dss/methodology`, { headers })).status, 403);
+    assert.equal((await fetch(`${base}/dss/ai/threads`, { headers })).status, 403);
+    assert.equal((await fetch(`${base}/dss/ai/copilot`, { method: "POST", headers, body: JSON.stringify({}) })).status, 403);
+
+    // Department A Requester: blocked from /dss/ai/threads (403) AND blocked from Dept B Market Scoping #555 on /copilot and /copilot/stream (403 IDOR!)
+    activeSession = {
+      userId: 198,
+      authAt: now,
+      loginSessionExpiresAt: now + 30 * 60_000,
+      credentialHash: credentialStamp(requesterUser),
+    };
+    assert.equal((await fetch(`${base}/dss/ai/threads`, { headers })).status, 403);
+    const idorJson = await fetch(`${base}/dss/ai/copilot`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ scopeContext: "marketScoping", entityId: 555, question: "Audit this study." }),
+    });
+    assert.equal(idorJson.status, 403);
+    const idorStream = await fetch(`${base}/dss/ai/copilot/stream`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ scopeContext: "marketScoping", entityId: 555, question: "Audit this study." }),
+    });
+    assert.equal(idorStream.status, 403);
+
+    // DE-02 & DE-05 endpoints enforce RBAC:
+    // Vendor -> 403 on simulate-budget-shift, quality-metrics, feedback
+    activeSession = {
+      userId: 199,
+      authAt: now,
+      loginSessionExpiresAt: now + 30 * 60_000,
+      credentialHash: credentialStamp(vendorUser),
+    };
+    assert.equal(
+      (await fetch(`${base}/dss/simulate-budget-shift`, { method: "POST", headers, body: JSON.stringify({}) })).status,
+      403
+    );
+    assert.equal((await fetch(`${base}/dss/ai/quality-metrics`, { headers })).status, 403);
+    assert.equal(
+      (await fetch(`${base}/dss/ai/messages/1/feedback`, { method: "POST", headers, body: JSON.stringify({ rating: "helpful" }) })).status,
+      403
+    );
+
+    // Department Requester (lacks budget.allocateDivisions / audit.viewAll) -> 403 on simulate-budget-shift
+    activeSession = {
+      userId: 198,
+      authAt: now,
+      loginSessionExpiresAt: now + 30 * 60_000,
+      credentialHash: credentialStamp(requesterUser),
+    };
+    assert.equal(
+      (await fetch(`${base}/dss/simulate-budget-shift`, { method: "POST", headers, body: JSON.stringify({}) })).status,
+      403
+    );
+  } finally {
+    server.closeAllConnections?.();
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+// ── DE-01: Inline Prose Citation & LGU Term Guardrails ───────────────────────
+
+test("DE-01: verifyInlineProseCitationsAndTerms normalizes ALOBS -> ORS, fixes splitting Sec. 54.1 -> IRR Sec. 22, scrubs leaked tool names, and warns on unverified/repealed refs", () => {
+  const corpus = loadStatutoryCorpus();
+  const raw = [
+    "Process the Allotment and Obligation Slip (ALOBS) promptly and issue ALOBS before Dec 31 under LGC Sec. 322.",
+    "Avoid splitting of contracts (RA 12009 Sec. 54.1) and check get_pr_bottlenecks_and_splitting.",
+    "Also check RA 9184 Sec. 999 and IRR Sec. 888.9 for details.",
+  ].join(" ");
+
+  const audited = verifyInlineProseCitationsAndTerms(raw, corpus);
+  assert.doesNotMatch(audited.text, /\bALOBS\b/);
+  assert.match(audited.text, /Obligation Request and Status \(ORS\)/);
+  assert.match(audited.text, /RA 12009 IRR Sec\. 22/);
+  assert.doesNotMatch(audited.text, /get_pr_bottlenecks_and_splitting/);
+  assert.ok(audited.normalizationsApplied.length >= 3);
+  assert.ok(audited.verifiedInlineRefs.some((r) => /322/.test(r)));
+  assert.ok(audited.verifiedInlineRefs.some((r) => /22/.test(r)));
+  assert.ok(audited.unverifiedInlineRefs.some((r) => /9184|888\.9/.test(r)));
+  assert.ok(audited.inlineWarnings.length >= 1);
+});
+
+// ── DE-01: Tool #7 get_rfq_compliance_status (Strict Sealed-Bid Isolation) ───
+
+test("DE-01: get_rfq_compliance_status enforces RBAC and strictly never exposes sealed bid prices or vendor PII", async () => {
+  const secretPrice = 1_234_567.89;
+  const mockRfq = {
+    id: 301,
+    referenceNo: "ITB-2026-0099",
+    title: "Municipal Road Concreting",
+    abc: 4_500_000,
+    category: "infrastructure",
+    postingRequired: true,
+    philgepsPostedAt: null,
+    philgepsReference: null,
+    closingDate: "2026-08-20T00:00:00Z",
+    openingDate: "2026-08-21T00:00:00Z",
+    prebidRequired: true,
+    prebidAt: null,
+    isEarlyProcurement: true,
+    twgRequired: true,
+    status: "published",
+    mode: { id: 1, key: "competitiveBidding", name: "Competitive Bidding" },
+    purchaseRequisition: null,
+    appEntry: { id: 12, fiscalYear: 2026, projectTitle: "Road", planStage: "indicative", status: "approved", appropriationId: null, implementingUnitId: 5, implementingUnit: { id: 5, code: "ENGR", name: "Engineering" } },
+    bids: [
+      { id: 1, technicalSubmitted: true, financialSealed: true, submittedAt: "2026-08-18T00:00:00Z", blindLabel: "Bidder A", status: "submitted", totalBidPrice: secretPrice, vendor: { businessName: "SECRET_BIDDER_CORP" } },
+    ],
+    protests: [{ id: 9, stage: "protest", status: "filed", filedAt: "2026-08-19T00:00:00Z", dueAt: "2026-08-26T00:00:00Z", decidedLate: false, filedOnTime: true }],
+    attempt: { id: 4, projectKey: "PROJ-301", attemptNumber: 3, status: "ongoing", failureReason: null },
+  };
+
+  const mockDeps = {
+    Rfq: {
+      findByPk: async (_id, opts) => {
+        // Verify SQL projection NEVER selects totalBidPrice or Vendor!
+        const bidInclude = opts.include.find((inc) => inc.as === "bids");
+        assert.ok(bidInclude);
+        assert.equal(bidInclude.attributes.includes("totalBidPrice"), false);
+        assert.equal(bidInclude.attributes.includes("vendorId"), false);
+        return mockRfq;
+      },
+    },
+    getLguProfile: async () => ({ lguType: "municipality", incomeClass: "2nd", applicableLimits: [] }),
+    ObserverInvitation: { findAll: async () => [] },
+    TwgDeclaration: { count: async () => 2 },
+    TwgAssessment: { findAll: async () => [{ id: 1, bidId: 1, status: "submitted", excludedForConflict: false, noConflictDeclared: true }] },
+    Evaluation: { findAll: async () => [{ id: 1, bidId: 1, status: "submitted", blindFlag: true, noConflictDeclared: true }] },
+    ProcurementAttempt: { count: async () => 2 },
+  };
+
+  // Vendor denied 403
+  const vendorRes = await executeAiTool(
+    "get_rfq_compliance_status",
+    { rfqId: 301 },
+    { req: { currentUser: { id: 9, Role: { key: "vendor" } }, permissions: new Set(["bidding.submitBid"]) } },
+    mockDeps
+  );
+  assert.equal(vendorRes.ok, false);
+  assert.equal(vendorRes.statusCode, 403);
+
+  // BAC Secretariat succeeds with zero sealed-bid / vendor leakage
+  const bacRes = await executeAiTool(
+    "get_rfq_compliance_status",
+    { rfqId: 301 },
+    { req: { currentUser: { id: 3, Role: { key: "bacSecretariat" } }, permissions: new Set(["bidding.view", "bidding.publish"]) } },
+    mockDeps
+  );
+  assert.equal(bacRes.ok, true);
+  const serialized = JSON.stringify(bacRes.result);
+  assert.doesNotMatch(serialized, /1234567|SECRET_BIDDER_CORP/);
+  assert.equal(bacRes.result.sealedBidAndEvaluation.isPreOpening, true);
+  assert.equal(bacRes.result.sealedBidAndEvaluation.sealedFinancialCount, 1);
+  assert.equal(bacRes.result.epaAwardHold, true);
+  assert.equal(bacRes.result.protests.awardBlockedByProtest, true);
+  assert.equal(bacRes.result.attempts.eligibleForNegotiatedTwoFailedBiddings, true);
+  const codes = bacRes.result.complianceIssues.map((i) => i.code);
+  assert.ok(codes.includes("MISSING_PHILGEPS_POSTING"));
+  assert.ok(codes.includes("MISSING_MANDATORY_PREBID"));
+  assert.ok(codes.includes("EPA_AWARD_HOLD"));
+  assert.ok(codes.includes("ACTIVE_PROTEST_HOLD"));
+  assert.ok(codes.includes("TWO_FAILED_BIDDINGS_REVIEW"));
+});
+
+// ── DE-01: Tool #8 get_contract_delivery_health (Centavo LD & 403 IDOR) ──────
+
+test("DE-01: get_contract_delivery_health computes centavo LD, 10% rescission flag, and enforces department 403 isolation", async () => {
+  const ntpDate = new Date(Date.now() - 140 * 86_400_000); // 140 days ago
+  const mockContract = {
+    id: 405,
+    contractNo: "CON-2026-0045",
+    poRef: null,
+    amount: 1_150_000,
+    amountPaid: 400_000,
+    instrumentType: "contract",
+    category: "infrastructure",
+    noticeToProceedAt: ntpDate,
+    contractDays: 30,
+    timeExtensionDays: 0,
+    actualCompletionAt: null, // 110 days delayed -> 11% LD -> rescindable!
+    status: "active",
+    retentionHeld: 40_000,
+    retentionReleasedAt: null,
+    variationTotal: 150_000, // 15% of 1,000,000 original -> exceeds 10% ceiling!
+    award: {
+      id: 77,
+      noaNumber: "NOA-2026-0045",
+      rfq: {
+        id: 301,
+        referenceNo: "ITB-2026-0099",
+        purchaseRequisition: { id: 55, prNumber: "PR-2026-0055", departmentId: 10, department: { id: 10, code: "ENGR", name: "Engineering" } },
+        appEntry: { id: 12, fiscalYear: 2026, implementingUnitId: 10 },
+      },
+    },
+  };
+
+  const mockDeps = {
+    Contract: { findByPk: async () => mockContract },
+    Delivery: { findAll: async () => [{ id: 1, status: "accepted" }, { id: 2, status: "rejected" }] },
+    Invoice: { findAll: async () => [{ id: 1, invoiceNo: "INV-1", amount: 250_000, status: "certified", payment: null }] },
+    Security: { findAll: async () => [] }, // Missing performance security!
+    getAccessibleDepartmentIds: async (req) => [req.currentUser.departmentId],
+  };
+
+  // Cross-department requester (Dept 20 trying to view Dept 10 contract) -> 403
+  const idorRes = await executeAiTool(
+    "get_contract_delivery_health",
+    { contractId: 405 },
+    { req: { currentUser: { id: 18, departmentId: 20, Role: { key: "departmentRequester" } }, permissions: new Set(["delivery.report"]) } },
+    mockDeps
+  );
+  assert.equal(idorRes.ok, false);
+  assert.equal(idorRes.statusCode, 403);
+
+  // Authorized central officer succeeds with exact LD & flags
+  const okRes = await executeAiTool(
+    "get_contract_delivery_health",
+    { contractId: 405 },
+    { req: { currentUser: { id: 2, Role: { key: "internalAuditor" } }, permissions: new Set(["audit.viewAll"]) } },
+    mockDeps
+  );
+  assert.equal(okRes.ok, true);
+  assert.equal(okRes.result.financials.unpaidContractBalance, 750_000);
+  assert.equal(okRes.result.financials.exceedsVariationCeiling, true);
+  assert.equal(okRes.result.liquidatedDamages.rescindable, true);
+  assert.ok(okRes.result.liquidatedDamages.daysOfDelay >= 100);
+  assert.equal(okRes.result.securities.missingPerformanceSecurity, true);
+  const codes = okRes.result.healthIssues.map((i) => i.code);
+  assert.ok(codes.includes("LD_RESCISSION_THRESHOLD_REACHED"));
+  assert.ok(codes.includes("MISSING_PERFORMANCE_SECURITY"));
+  assert.ok(codes.includes("VARIATION_CEILING_EXCEEDED"));
+  assert.ok(codes.includes("REJECTED_DELIVERIES"));
 });
