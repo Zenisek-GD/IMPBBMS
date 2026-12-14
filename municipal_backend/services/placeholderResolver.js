@@ -20,7 +20,8 @@ import { Department } from "../models/departmentModel.js";
 import { User } from "../models/userModel.js";
 import { Role } from "../models/roleModel.js";
 import { getLguProfile } from "../models/systemSettingModel.js";
-import { getAccessibleDepartmentIds } from "./requisitionRecords.js";
+import { FUND_LABELS } from "../models/appropriationModel.js";
+import { getAccessibleDepartmentIds, assertDepartmentScope, PR_CENTRAL_PERMISSIONS } from "./requisitionRecords.js";
 import { entityRefFor, manualFieldsFor } from "./documentTypes.js";
 import { amountInWords, formatPeso, formatDate, formatLongDate } from "./amountInWords.js";
 import { buildMarketScopingContext } from "./marketScopingFormBuilder.js";
@@ -61,17 +62,17 @@ const personName = (user) => user?.name ?? "";
 const formatDateTime = (value) => value ? new Intl.DateTimeFormat("en-PH", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Manila" }).format(new Date(value)) : "";
 
 const lineItemsTable = (items = []) => {
-  if (items.length === 0) return "";
+  if (items.length === 0) return "<p>No items recorded.</p>";
   const rows = items
     .map(
       (item, index) => `
       <tr>
         <td style="text-align:center">${index + 1}</td>
-        <td>${escapeHtml(item.description)}${item.technicalSpecifications ? `<br><span>${escapeHtml(item.technicalSpecifications)}</span>` : ""}</td>
+        <td>${escapeHtml(item.description)}${item.technicalSpecifications ? `<br><span>${escapeHtml(item.technicalSpecifications)}</span>` : ""}${item.brandException?`<br>Technical justification (${escapeHtml(item.brandException.basis)}) for ${escapeHtml(item.brandException.unit)}: ${escapeHtml(item.brandException.reason)}`:""}</td>
         <td style="text-align:center">${escapeHtml(item.unit ?? "")}</td>
-        <td style="text-align:right">${Number(item.quantity).toLocaleString("en-PH")}</td>
-        <td style="text-align:right">${formatPeso(item.unitCost)}</td>
-        <td style="text-align:right">${formatPeso(item.lineTotal)}</td>
+        <td style="text-align:right">${item.quantity == null ? "Pending" : Number(item.quantity).toLocaleString("en-PH")}</td>
+        <td style="text-align:right">${item.unitCost == null ? "Pending" : formatPeso(item.unitCost)}</td>
+        <td style="text-align:right">${item.lineTotal == null ? "Pending" : formatPeso(item.lineTotal)}</td>
       </tr>`
     )
     .join("");
@@ -164,6 +165,7 @@ const loadDelivery = (id) =>
 
 const loadPr = (id) =>
   PrHeader.findByPk(id, {
+    order: [[{ model: PrLineItem, as: "lineItems" }, "id", "ASC"]],
     include: [
       { model: PrLineItem, as: "lineItems" },
       { model: Department, as: "department" },
@@ -270,6 +272,7 @@ export const resolvePlaceholders = async ({
   entityId,
   manualValues = {},
   currentUser,
+  permissions,
   documentNo = "",
 }) => {
   const expectedRef = entityRefFor(documentType);
@@ -417,23 +420,47 @@ export const resolvePlaceholders = async ({
   if (expectedRef === "pr") {
     record = await loadPr(entityId);
     if (!record) return { error: "That requisition does not exist." };
+    if (currentUser) {
+      const access = permissions ?? new Set((currentUser.Role?.Permissions ?? []).map(p => p.key ?? p));
+      await assertDepartmentScope({currentUser, permissions: access}, record.departmentId,
+        [...PR_CENTRAL_PERMISSIONS, "audit.viewAll"], "requisitions");
+    }
+    const checked = record.reviewPacket?.checked;
+    const historical = record.appEntry?.recoveryImport?.historicalAward || record.appEntry?.recoveryImport?.hold;
+    const stages = {
+      draft: "DRAFT - For review only",
+      returned: "RETURNED - For correction",
+      pendingDepartmentHeadEndorsement: record.reviewPacket && !checked
+        ? "Pending BAC pre-check" : "Pending department head endorsement",
+      pendingCashCertification: "Pending Treasurer certification",
+      pendingMayorApproval: "Pending Mayor approval",
+      pendingBudgetCertification: "Pending budget certification",
+      pendingAccountantObligation: "Pending obligation",
+      pendingModeDetermination: "Pending BAC mode determination",
+      approved: "Cleared for procurement",
+    };
     context = {
       ...context,
       pr_number: record.prNumber,
+      pr_status: historical ? "Historical record - Reference only" : stages[record.status] ?? record.status,
+      pr_bac_reference: checked
+        ? [checked.reference, checked.by, formatDateTime(checked.at)].filter(Boolean).join(" / ")
+        : record.reviewPacket ? "Pending BAC pre-check" : "No check recorded",
       pr_purpose: record.purpose ?? "",
       emergency_purchase: record.isEmergency == null ? "Not answered" : record.isEmergency ? "Yes" : "No",
       emergency_justification: record.justificationStatus === "notApplicable" ? "Not Applicable" : record.justification ?? "",
-      pr_total: formatPeso(record.totalAmount),
-      pr_total_in_words: amountInWords(record.totalAmount),
+      pr_total: record.totalAmount == null ? "Pending" : formatPeso(record.totalAmount),
+      pr_total_in_words: record.totalAmount == null ? "" : amountInWords(record.totalAmount),
       pr_date_required: formatDate(record.dateRequired),
       requester_name: personName(record.requester),
       implementing_office: record.department?.name ?? "",
-      fund_source: record.fundSource ?? "",
+      fund_source: FUND_LABELS[record.fundSource] ?? record.fundSource ?? "",
       procurement_mode: record.procurementMode?.name ?? "",
       procurement_mode_citation: record.procurementMode?.citation ?? "",
       project_title: record.appEntry?.projectTitle ?? record.purpose ?? "",
       pr_line_items_table: lineItemsTable(record.lineItems ?? []),
-      signatory_name: personName(record.mayorApprovedBy) || base.signatory_name,
+      signatory_name: personName(record.mayorApprovedBy) || (historical ? "" : base.signatory_name),
+      signatory_position: "Municipal Mayor / Date",
     };
     title = `${record.prNumber} — ${record.purpose ?? "Purchase Request"}`;
   }

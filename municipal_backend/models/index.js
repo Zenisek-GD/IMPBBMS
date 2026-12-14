@@ -189,3 +189,5 @@ export {
   MARKET_SCOPING_EVIDENCE_CATEGORIES,
   assertCanVerifyMarketScoping,
 } from "./marketScopingModel.js";
+
+export { ReferencePrice, ProcurementEvidence } from "./procurementEvidenceModel.js";

@@ -107,6 +107,10 @@ export const AppEntry = sequelize.define(
     fundSource: { type: DataTypes.STRING, allowNull: true },
     accountCode: { type: DataTypes.STRING, allowNull: true },
 
+    sourcingProfile: DataTypes.STRING(24),
+    scopingCopy: DataTypes.JSON,
+    prReminders: DataTypes.JSON,
+    procurementSchedule: DataTypes.JSON,
     targetStartQuarter: { type: DataTypes.ENUM(...QUARTERS), allowNull: true },
     targetCompletionQuarter: { type: DataTypes.ENUM(...QUARTERS), allowNull: true },
 

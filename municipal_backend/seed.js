@@ -248,13 +248,13 @@ const LGU_SETTINGS = [
     description: "province | city | municipality | barangay — drives IRR Sec. 34.2 thresholds",
   },
   {
-    // Roxas, Oriental Mindoro is recorded as a 2nd class municipality; a
+    // Roxas, Oriental Mindoro is recorded as a 1st class municipality; a
     // December 2024 DOF order reportedly reclassified it to 1st. Either way the
     // IRR Sec. 34.2 SVP ceiling for a municipality is the same (₱400,000) for
     // 1st through 3rd class, so the operative threshold is unaffected. The
     // administrator can correct this from the System Settings screen.
     key: SETTING_KEYS.LGU_INCOME_CLASS,
-    value: "2nd",
+    value: "1st",
     description: "1st–5th income class — drives IRR Sec. 34.2 thresholds",
   },
   {

@@ -1,3 +1,4 @@
+import {getOrderPacket} from "../services/procurementPacket.js";
 import express from "express";
 import {
   listContracts,
@@ -69,4 +70,5 @@ router.post(
   postWarrantySecurity
 );
 
+router.get("/:id/handover",requireAnyPermission("pr.review","contract.draft","audit.viewAll","delivery.report","payment.view"),getOrderPacket);
 export default router;

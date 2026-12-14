@@ -1,5 +1,31 @@
 import { apiClient } from './client'
 
+export const fetchPrPrint = (id, signal) =>
+  apiClient.get(`/purchase-requisitions/${id}/print`, { signal }).then(res => res.data)
+
+export async function downloadPrPdf(id, preview) {
+  let response
+  try {
+    response = await apiClient.get(`/purchase-requisitions/${id}/print`, {
+      params: { format: 'pdf', revision: preview.revision }, responseType: 'blob',
+    })
+  } catch (err) {
+    const data = err.response?.data
+    const details = data instanceof Blob ? await data.text().then(JSON.parse).catch(() => null) : data
+    throw new Error(details?.message || 'Could not download the PDF. Choose Print and use Save as PDF instead.', {
+      cause: err,
+    })
+  }
+  const url = URL.createObjectURL(response.data)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = preview.filename
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 30000)
+}
+
 export const fetchPrs = (params = {}) =>
   apiClient.get('/purchase-requisitions', { params }).then((res) => res.data)
 

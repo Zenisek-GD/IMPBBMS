@@ -45,6 +45,7 @@ test('schedule approval, immutable publication, amendment review, propagation an
     assert.equal(requiresConferenceRecording({ category: 'infrastructure', abc: 20_000_001 }, 'smallValueProcurement'), false);
     const past = new Date(Date.now() - 180_000);
     const covered = await m.Rfq.create({ referenceNo: 'ITB-RECORDING', title: 'Recording test', category: 'goods', abc: 10_000_001, closingDate: past, openingDate: past, procurementModeId: mode.id, status: 'closed' });
+    await (await import("./validationFixtures.mjs")).pastNotices(m,covered);
     await m.Bid.create({ rfqId: covered.id, status: 'submitted', totalBidPrice: 8_000_000, submittedAt: past });
     await assert.rejects(call(bidding.openBids, secretary, { id: covered.id }), /confirm that video recording/);
     const session = (await call(conferences.scheduleSession, secretary, {}, { rfqId: covered.id, purpose: 'opening' })).body;

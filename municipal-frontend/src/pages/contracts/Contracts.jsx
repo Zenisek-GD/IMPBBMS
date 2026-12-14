@@ -1,3 +1,4 @@
+import OrderPacket from './OrderPacket'
 import OptionalWorkflowInput from '../../components/ui/OptionalWorkflowInput'
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
@@ -518,6 +519,7 @@ export default function Contracts() {
     }
   }
 
+  const [packet,setPacket]=useState(null)
   const canDraft = permissions.has('contract.draft')
   const canSign = permissions.hasAny('contract.sign', 'delivery.submitInvoice')
   const isSupplier = permissions.has('delivery.submitInvoice')
@@ -551,6 +553,7 @@ export default function Contracts() {
 
   return (
     <DashboardPage>
+      {packet && <Modal title={'Handover / '+packet.contractNo} onClose={()=>setPacket(null)}><OrderPacket contractId={packet.id}/></Modal>}
       {!linkedContract && <WorkspaceFiscalYear />}
       <PageHeader
         title="Contracts"
@@ -655,7 +658,8 @@ export default function Contracts() {
                             size="table"
                           />
                         )}
-                        {canDraft && contract.status === 'draft' && <Button size="table" variant="secondary" onClick={() => setEditingDraft(contract)}>Edit draft</Button>}
+                        {canDraft && contract.status === 'active' && <Button size="table" variant="secondary" onClick={()=>setPacket(contract)}>GSO handover</Button>}
+                        {canDraft && contract.status === 'draft'  && <Button size="table" variant="secondary" onClick={() => setEditingDraft(contract)}>Edit draft</Button>}
                         {(canDraft || isSupplier) && ['draft', 'pendingSignatures'].includes(contract.status) && (
                           <Button size="table" variant="secondary" onClick={() => setPostingSecurity(contract)}>Performance security</Button>
                         )}

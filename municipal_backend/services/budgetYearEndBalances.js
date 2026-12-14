@@ -53,10 +53,11 @@ export async function readBudgetYearEnd(lines, { transaction } = {}) {
   ]);
   const contracts = await find(Contract, "awardId", idsOf(awards));
   const invoices = await find(Invoice, "contractId", idsOf(contracts));
+  invoices.push(...await find(Invoice,"directPrId",idsOf(prs)));
   const payments = (await find(Payment, "invoiceId", idsOf(invoices))).filter((row) => row.status === "released");
   const prMap = byId(prs), entryMap = byId(entries), rfqMap = byId(rfqs), awardMap = byId(awards), contractMap = byId(contracts), invoiceMap = byId(invoices);
   const rfqForContract = (contract) => rfqMap.get(awardMap.get(contract?.awardId)?.rfqId);
-  const rfqForPayment = (payment) => rfqForContract(contractMap.get(invoiceMap.get(payment.invoiceId)?.contractId));
+  const rfqForPayment = (payment) => invoiceMap.get(payment.invoiceId)?.directPrId ? {prHeaderId:invoiceMap.get(payment.invoiceId).directPrId} : rfqForContract(contractMap.get(invoiceMap.get(payment.invoiceId)?.contractId));
   const appIdFor = (rfq) => prMap.get(rfq.prHeaderId)?.appEntryId ?? rfq.appEntryId;
   const linkedLines = (prId) => [...new Set(allPrObligations.filter((row) => row.prHeaderId === prId && row.status === "obligated").map((row) => row.appropriationId))];
   const relevantForLine = (rfq, id) => linkedLines(rfq.prHeaderId).includes(id) || entryMap.get(appIdFor(rfq))?.appropriationId === id;
@@ -73,8 +74,9 @@ export async function readBudgetYearEnd(lines, { transaction } = {}) {
     const conflicts = [];
     const relevantVouchers = payments.filter((payment) => {
       const contract = contractMap.get(invoiceMap.get(payment.invoiceId)?.contractId);
-      const rfq = rfqForContract(contract);
-      if (!rfq || !lineRfqIds.has(rfq.id) || synthetic(rfq, contract.id)) return false;
+      const rfq = rfqForPayment(payment);
+      if (!rfq || (!invoiceMap.get(payment.invoiceId)?.directPrId && (!lineRfqIds.has(rfq.id) || synthetic(rfq, contract.id)))) return false;
+      if (!relevantForLine(rfq,line.id)) return false;
       const funding = linkedLines(rfq.prHeaderId);
       if (funding.length !== 1) {
         conflicts.push(`Voucher ${payment.disbursementNo} needs an unambiguous ORS funding link.`);

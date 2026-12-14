@@ -26,7 +26,7 @@ test('SVP terms, quotation evidence, disclosure and single responsive quotation 
   const members=[]; for(let n=0;n<3;n++) members.push(await user(`member${n}`,'bacMember'));
   const secretariat=await user('secretariat','bacSecretariat');
   const vendor=await m.Vendor.create({ userId:supplier.id, businessName:'SVP supplier', registrationStatus:'verified', philgepsRegistrationNo:'SVP-PG', philgepsExpiry:'2099-01-01' });
-  await m.Vendor.create({ userId:outsider.id, businessName:'Other supplier', registrationStatus:'verified' });
+  const other=await m.Vendor.create({ userId:outsider.id, businessName:'Other supplier', registrationStatus:'verified' });
   const mode=await m.ProcurementMode.create({ key:'smallValueProcurement', name:'Small Value Procurement', minimumOffers:3, requiresBidSecurity:true });
   let serial=0;
   const makeRfq=(status='opened', due='evaluation')=>m.Rfq.create({ referenceNo:`RFQ-SVP-${++serial}`, title:'Three office desktop computers', abc:1000, category:'goods', procurementModeId:mode.id, status, twgRequired:false,
@@ -92,6 +92,21 @@ test('SVP terms, quotation evidence, disclosure and single responsive quotation 
     m.AuditLog.addHook('beforeCreate','svpAuditFailure',()=>{throw new Error('SVP audit unavailable');});
     try{await assert.rejects(late(other),/SVP audit unavailable/);}finally{m.AuditLog.removeHook('beforeCreate','svpAuditFailure');}
     assert.equal(await m.Document.count({where:{entityRef:'bid',entityId:other.id}}),0);
+  });
+  await t.test('SVP registers three recipients separately from a single bid before opening',async()=>{
+    const {saveEvidence,assertDistribution}=await import("../controllers/procurementEvidenceController.js");
+    const rfq=await makeRfq("closed");
+    await rfq.update({postingRequired:false});
+    rfq.mode=mode;
+    const third=await m.Vendor.create({businessName:"Third engineering source",registrationStatus:"verified"});
+    const invite=vendorId=>call(saveEvidence,secretariat,{id:rfq.id},{vendorId,channel:"invitation",method:"Filed letter",
+      reference:"RFQ-TEST-"+vendorId,proof:"Synthetic dispatch register",eventAt:"2025-12-31T00:00:00Z"});
+    await invite(vendor.id);
+    await invite(other.id);
+    await invite(other.id);
+    await assert.rejects(assertDistribution(rfq),/three distinct/);
+    await invite(third.id);
+    await assertDistribution(rfq);
   });
   await t.test('one compliant verified quotation can be recommended even when the stored legacy mode asks for three offers',async()=>{
     const rfq=await makeRfq('evaluated','beforeAward'),bid=await makeBid(rfq,'technicalPassed');await bid.update({financialSealed:false});

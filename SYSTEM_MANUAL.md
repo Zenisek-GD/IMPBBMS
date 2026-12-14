@@ -2,7 +2,7 @@
 
 ## 0. Legal basis
 
-Procurement in this system implements **Republic Act No. 12009, the New Government Procurement Act (NGPA)**, and its **Implementing Rules and Regulations, 1st Edition, as of 30 March 2026**.
+Procurement in this system implements **Republic Act No. 12009, the New Government Procurement Act (NGPA)**, and its [IRR approved under GPPB Resolution 02-2025](https://www.gppb.gov.ph/wp-content/uploads/2025/02/IRR-of-RA-No-12009-as-of-11022025.pdf), subject to subsequent applicable issuances. See [GPPB Advisory 09-2026](https://www.gppb.gov.ph/public-advisory-no-09-2026/) and [validation notes](CLIENT_VALIDATION.md).
 
 RA 12009 was signed on 20 July 2024 and took effect on **13 August 2024**. It **repealed RA 9184** (the Government Procurement Reform Act) and Commonwealth Act No. 138. Any reference in older project documents to RA 9184 or its 2016 IRR describes superseded law and should be read as historical.
 

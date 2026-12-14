@@ -277,6 +277,8 @@ export const PLACEHOLDER_CATALOGUE = [
     group: "Requisition",
     fields: [
       { token: "pr_number", label: "PR number", sources: ["purchaseRequest", ...AWARD_CHAIN] },
+      { token: "pr_status", label: "Purchase request status", sources: ["purchaseRequest"] },
+      { token: "pr_bac_reference", label: "BAC check reference, officer and date", sources: ["purchaseRequest"] },
       { token: "pr_purpose", label: "Purpose", sources: ["purchaseRequest"] },
       { token: "emergency_purchase", label: "Emergency purchase: Yes / No", sources: ["purchaseRequest"] },
       { token: "emergency_justification", label: "Emergency justification / Not Applicable", sources: ["purchaseRequest"] },

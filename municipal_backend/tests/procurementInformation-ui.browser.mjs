@@ -19,12 +19,13 @@ test("procurement information forms retain explicit answers and conditional fiel
   t.after(async () => { await browser.close(); await new Promise((resolve) => server.close(resolve)); });
   const origin = `http://127.0.0.1:${server.address().port}`, page = await browser.newPage(), errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
+  const prices = [];
   let role = "departmentRequester", savedApp = null, savedPr = null, savedVendor = null, savedContract = null, postQualification = null, appWrites = 0, informationWrites = 0, receiptWrites = 0;
   const worksheet = { stages: evidenceStages, entries: {}, officialStatus: "locked", sourceStatus: null, supplierMismatch: false };
   let evidenceWrites = 0;
   let demoProfile = null, demoReceipt = null, receivedMultipart = null;
   const year = new Date(Date.now() + 8 * 3600000).getUTCFullYear(), today = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
-  const planned = { id: 10, fiscalYear: year, projectTitle: "Existing synthetic plan", category: "goods", abc: 1000, status: "locked", planCycle: "final", appropriationId: 1, procurementMode: "competitiveBidding", implementingUnitCode: "QA", editable: false };
+  const planned = { procurementSchedule:{supplyType:"Office supplies",periods:[{deadline:"2099-12-15",amount:1000,quantity:1}]}, id: 10, fiscalYear: year, projectTitle: "Existing synthetic plan", category: "goods", abc: 1000, status: "locked", planCycle: "final", appropriationId: 1, procurementMode: "competitiveBidding", implementingUnitCode: "QA", editable: false };
   const rfq = { id: 1, referenceNo: "ITB-UI-QA", title: "Synthetic solicitation", category: "goods", status: "draft", abc: 1000, modeKey: "competitiveBidding", modeName: "Competitive Bidding", closingDate: new Date(Date.now() + 30 * 864e5).toISOString(), openingDate: new Date(Date.now() + 31 * 864e5).toISOString(), prebidRequired: false, openingVenue: "", procurementContactPerson: "", procurementContactEmail: "", requiredSupplierDocuments: "", scheduleApprovedAt: null, twgRequired: true };
   const award = { id: 1, noaNumber: "NOA-UI-QA", noaDate: today, externalNoaNumber: "QA-EXISTING-NOA", amount: 900, status: "issued", projectTitle: "Synthetic solicitation", vendorName: "Synthetic supplier", recommendedById: 3, recommendedByName: "Test chair", awardBasis: "LCRB", resolutionNo: "QA-BAC", supplierReceivedAt: null };
   const envelope = (rows, url) => url.searchParams.has("page") ? { rows, total: rows.length, page: 1, pageSize: 25, totalPages: 1 } : rows;
@@ -34,7 +35,13 @@ test("procurement information forms retain explicit answers and conditional fiel
     if (!url.pathname.startsWith("/api/")) return url.origin === origin || url.protocol === "data:" ? request.continue() : request.abort();
     const key = url.pathname.slice(4), method = request.method();
     let data = {};
-    if (key === "/auth/me") data = { id: 9, name: "Test officer", email: "officer@example.test", departmentId: 1, role, roleName: role, permissions: ["app.view", "app.create", "app.submit", "pr.view", "pr.create", "bidding.view", "bidding.publish", "bidding.evaluate", "bidding.technicalInput", "vendor.view", "vendor.manage", "announcements.manage", "contract.view", "contract.draft"], themePreference: "light", loginSessionExpiresAt: Date.now() + 600000, serverTime: Date.now(), mfaVerified: true, mfaEnrollmentRequired: false };
+    if (key === "/auth/me") data = { id: 9, name: "Test officer", email: "officer@example.test", departmentId: 1, role, roleName: role, permissions: ["marketScoping.view","priceIndex.manage","app.view", "app.create", "app.submit", "pr.view", "pr.create", "bidding.view", "bidding.publish", "bidding.evaluate", "bidding.technicalInput", "vendor.view", "vendor.manage", "announcements.manage", "contract.view", "contract.draft"], themePreference: "light", loginSessionExpiresAt: Date.now() + 600000, serverTime: Date.now(), mfaVerified: true, mfaEnrollmentRequired: false };
+    else if (key === "/market-scoping/prices") {
+      if (method === "POST") prices.push({ ...JSON.parse(request.postData()), id:1, revision:1, status:"pending" });
+      data=prices;
+    }
+    else if (key === "/market-scoping") data = [];
+    else if (key === "/market-scoping/policy") data = {gateMode:"mandatory"};
     else if (key === "/settings") data = { lgu: { name: "Test municipality", lguType: "municipality", incomeClass: "1st", capitalizationThreshold: 50000 }, branding: { systemName: "ProcureNance" }, thresholds: {}, options: { lguTypes: ["municipality"], incomeClasses: ["1st"] } };
     else if (key === "/settings/shortcuts") data = {};
     else if (key === "/settings/procurement" || key === "/bidding/bac-committee") data = { committee: [], policy: { membershipCount: 5, quorumCount: 3, memberIds: [] }, committeeCandidates: [], compositionWarnings: [] };
@@ -56,6 +63,11 @@ test("procurement information forms retain explicit answers and conditional fiel
     else if (key === "/app-entries" && method === "POST") { savedApp = { ...JSON.parse(request.postData()), id: 1, status: "draft", editable: true, implementingUnitCode: "QA" }; appWrites++; data = savedApp; }
     else if (key === "/app-entries") data = envelope([planned, ...(savedApp ? [savedApp] : [])], url);
     else if (key === "/purchase-requisitions/app-balance/10") data = { abc: 1000, committed: 0, remaining: 1000 };
+    else if (key === "/purchase-requisitions/1/print") {
+      if (url.searchParams.get("format")==="pdf") return request.respond({ status:200,contentType:"application/pdf",body:"%PDF-1.7" });
+      data={html:"<html><head></head><body>PR-UI-QA / BAC-TEST / Synthetic item</body></html>",
+        revision:"qa-revision",status:"Draft",filename:"PR-UI-QA.pdf",pageSize:"A4"};
+    }
     else if (key === "/purchase-requisitions" && method === "POST") { const payload = JSON.parse(request.postData()); savedPr = { ...payload, id: 1, prNumber: "PR-UI-QA", fiscalYear: year, status: "draft", editable: true, allowedAction: "submit", totalAmount: 1000, requesterName: "Test officer", departmentName: "Test office", appProjectTitle: planned.projectTitle, lineItems: payload.lineItems.map((item, index) => ({ ...item, id: index + 1, assetClass: "expense", lineTotal: item.quantity * item.unitCost })) }; data = savedPr; }
     else if (key === "/purchase-requisitions") data = envelope(savedPr ? [savedPr] : [], url);
     else if (key === "/bidding/rfqs") data = envelope([rfq], url);
@@ -114,6 +126,26 @@ test("procurement information forms retain explicit answers and conditional fiel
     else await control.evaluate((element, value) => { Object.getOwnPropertyDescriptor(element.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, "value").set.call(element, value); element.dispatchEvent(new Event("input", { bubbles: true })); element.dispatchEvent(new Event("change", { bubbles: true })); }, value);
   };
   await page.setViewport({ width: 1280, height: 900 });
+  await t.test("BAC records a price, filters the result and reopens the pending revision", async () => {
+    role="bacSecretariat";
+    await page.goto(origin + "/market-scoping", {waitUntil:"networkidle0"});
+    const expand = async()=>page.evaluate(()=>[...document.querySelectorAll("summary")].find(el=>el.textContent.includes("BAC Price Index")).click());
+    await expand();
+    await click("Add price");
+    const row={code:"ME-101",name:"Measuring tape",category:"Tools",unit:"piece",unitPrice:"650",source:"Fictional list",
+      specifications:"30 m tape",effective:"2026-01-01",validUntil:"2026-12-31",evidence:"SIM-01"};
+    await page.waitForSelector('input[name="code"]');
+    await page.evaluate(row=>{ for (const [key,value] of Object.entries(row)) document.querySelector(`details input[name="${key}"]`).value=value; },row);
+    await click("Submit for verification");
+    await page.waitForFunction(()=>document.body.innerText.includes("ME-101"));
+    assert.equal(prices[0].unitPrice,"650");
+    await page.type('input[aria-label="Search prices"]',"Unknown");
+    await page.waitForFunction(()=>!document.body.innerText.includes("ME-101"));
+    await page.reload({waitUntil:"networkidle0"});
+    await expand();
+    await page.waitForFunction(()=>document.body.innerText.includes("ME-101"));
+    role="departmentRequester";
+  });
   await t.test("evidence saves and reopens, and the walkthrough makes no procurement writes", async () => {
     await page.goto(origin + "/app-entries", { waitUntil: "networkidle0" });
     await click("View details");
@@ -168,7 +200,9 @@ test("procurement information forms retain explicit answers and conditional fiel
     await page.goto(origin + "/purchase-requisitions", { waitUntil: "networkidle0" }); await click("NEW REQUISITION");
     await page.waitForFunction(() => document.body.innerText.includes("Useful life not answered"));
     assert.equal(await (await field("Emergency purchase", "select")).evaluate((element) => element.value), "");
-    await setValue("Linked final Annual Procurement Plan", "10", "select"); await setValue("Purpose", "Test office purpose", "textarea");
+    await setValue("Linked final Annual Procurement Plan", "10", "select");
+    await page.waitForFunction(()=>document.body.innerText.includes("PPMP period"));
+    await page.select('select[aria-label="PPMP procurement date"]',"2099-12-15"); await setValue("Purpose", "Test office purpose", "textarea");
     await setValue("Date required", new Date(Date.now() + 60 * 864e5).toISOString().slice(0, 10));
     await setValue("Emergency purchase", "yes", "select"); assert.match(await body(), /Emergency justification \(minimum 30 characters\)/);
     await setValue("Emergency purchase", "no", "select"); assert.doesNotMatch(await body(), /Emergency justification \(minimum 30 characters\)/);
@@ -180,9 +214,25 @@ test("procurement information forms retain explicit answers and conditional fiel
     await page.waitForFunction(() => document.body.innerText.toLowerCase().includes("semi-expendable"));
     await setValue("Useful life exceeds one year", "no", "select"); await setValue("Technical specifications", "Synthetic technical specification", "textarea");
     await click("Save draft"); await page.waitForFunction(() => !document.body.innerText.includes("New purchase requisition"));
-    assert.equal(savedPr.isEmergency, false); assert.equal(savedPr.justificationStatus, "notApplicable"); assert.equal(savedPr.lineItems[0].hasUsefulLifeOverOneYear, false);
+    assert.equal(savedPr.plannedDate,"2099-12-15"); assert.equal(savedPr.isEmergency, false); assert.equal(savedPr.justificationStatus, "notApplicable"); assert.equal(savedPr.lineItems[0].hasUsefulLifeOverOneYear, false);
     await page.reload({ waitUntil: "networkidle0" }); await click("View"); await page.waitForSelector('[role="dialog"]');
-    assert.match(await body(), /Synthetic technical specification/); assert.match(await body(), /Not Applicable/); assert.match(await body(), /Useful life over one year: No/); await click("Close");
+    assert.match(await body(), /Synthetic technical specification/); assert.match(await body(), /Not Applicable/); assert.match(await body(), /Useful life over one year: No/);
+    await click("Print PR");
+    await page.waitForFunction(()=>document.querySelector('iframe[title="Purchase request print preview"]')?.contentDocument?.body?.innerText.includes("BAC-TEST"));
+    await page.evaluate(()=>{
+      const form=document.querySelector('iframe[title="Purchase request print preview"]');
+      form.contentWindow.print=()=>{form.dataset.printed="yes"};
+      const original=HTMLAnchorElement.prototype.click;
+      HTMLAnchorElement.prototype.click=function(){
+        HTMLAnchorElement.prototype.click=original;
+        document.body.dataset.downloaded=this.download;
+      };
+    });
+    await click("Print");
+    await page.waitForSelector('iframe[data-printed="yes"]');
+    await click("Download PDF");
+    await page.waitForFunction(()=>document.body.dataset.downloaded==="PR-UI-QA.pdf");
+    await click("Back to PR"); await click("Close");
     await click("Edit"); assert.equal(await (await field("Emergency purchase", "select")).evaluate((element) => element.value), "no"); assert.equal(await (await field("Emergency justification response", "select")).evaluate((element) => element.value), "notApplicable"); await click("Cancel");
   });
   await t.test("solicitation particulars persist and are locked after publication", async () => {

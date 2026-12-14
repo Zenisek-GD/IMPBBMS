@@ -1,14 +1,10 @@
 import { SystemSetting, SETTING_KEYS } from "../models/systemSettingModel.js";
 import { difference } from "./financialCalculations.js";
 
-export const MARKET_SCOPING_GATE_MODES = [
-  "advisory",
-  "mandatoryAboveThreshold",
-  "mandatoryCompetitive",
-];
+export const MARKET_SCOPING_GATE_MODES = ["mandatory"];
 
 export const DEFAULT_MARKET_SCOPING_POLICY = Object.freeze({
-  gateMode: "advisory",
+  gateMode: "mandatory",
   mandatoryThresholdAbc: 200_000,
   abcVarianceWarningPct: 15,
   highVariationWarningPct: 30,
@@ -140,7 +136,10 @@ export function summarizeMarketScopingForAppEntry(
   now = new Date()
 ) {
   const effectivePolicy = parseMarketScopingPolicy(policy);
-  const latestStudies = (linkedStudies ?? []).filter((s) => s && s.isLatestRevision !== false);
+  const latestStudies = (linkedStudies ?? []).filter(s => s && s.isLatestRevision !== false &&
+    (!s.category || !entry?.category || s.category === entry.category) &&
+    (!s.departmentId || !entry?.implementingUnitId || Number(s.departmentId) === Number(entry.implementingUnitId)) &&
+    (!s.fiscalYear || !entry?.fiscalYear || Number(s.fiscalYear) === Number(entry.fiscalYear)));
   const primary = selectPrimaryStudyForAppEntry(latestStudies);
 
   if (!primary) {
@@ -266,7 +265,7 @@ export function summarizeMarketScopingForAppEntry(
 }
 
 /**
- * Evaluates PPMP / APP submission readiness against configurable Market Scoping policy.
+ * Require a reviewed checklist for every submission. Warning settings do not waive this rule.
  * Never imposes a hardcoded 3-quotation gate; warns cleanly and respects documented limitations.
  */
 export function evaluateAppMarketScopingGate({
@@ -289,19 +288,14 @@ export function evaluateAppMarketScopingGate({
     });
   }
 
-  const requiresVerifiedStudy =
-    (effectivePolicy.gateMode === "mandatoryAboveThreshold" &&
-      entryAbc >= effectivePolicy.mandatoryThresholdAbc) ||
-    (effectivePolicy.gateMode === "mandatoryCompetitive" &&
-      entry?.procurementMode === "competitiveBidding");
-
-  if (requiresVerifiedStudy && summary.readiness !== "ready") {
+  // Legacy threshold settings can affect warning severity, never waive the checklist.
+  if (summary.readiness !== "ready") {
     let blockedReason;
     if (!summary.linked) {
       blockedReason =
         `RA 12009 Sec. 10 Market Scoping is required before submitting this PPMP/APP entry ` +
         `(ABC ₱${entryAbc.toLocaleString("en-PH")} / policy mode: ${effectivePolicy.gateMode}). ` +
-        `Link a BAC-verified or completed Market Scoping study first.`;
+        `Link a current verified or completed checklist for the same year, office and procurement category.`;
     } else if (summary.readiness === "expired") {
       blockedReason =
         `Linked Market Scoping study ${summary.referenceNo} expired on ${summary.validUntil}. ` +

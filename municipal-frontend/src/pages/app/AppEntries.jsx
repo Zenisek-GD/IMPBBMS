@@ -64,6 +64,12 @@ const entrySchema = z
     planCycle: z.enum(['indicative', 'final']),
     projectTitle: z.string().trim().min(1, 'Project title is required'),
     description: z.string().optional(),
+    sourcingProfile: z.string().nullish(),
+    procurementSchedule: z.object({
+      supplyType:z.string().optional(), attachments:z.string().optional(),
+      frequency: z.string(), reason: z.string().optional(),
+      periods: z.array(z.object({ deadline: z.string(), prDue:z.string().optional(), quantity: z.coerce.number(), amount: z.union([z.string(), z.number()]) })),
+    }).nullish(),
     categoryDetails: z.string().max(255, 'Category details must be at most 255 characters.').optional(),
     category: z.enum(['goods', 'infrastructure', 'consulting', '']),
     aipEntryId: z.union([z.coerce.number().positive(), z.literal('')]),
@@ -187,6 +193,9 @@ function EntryFormModal({ title, defaultValues, onSubmit, onClose }) {
 
   const watchedAbc = useWatch({ control, name: 'abc' })
   const watchedCategory = useWatch({ control, name: 'category' })
+  const sourcingProfile = useWatch({ control, name: 'sourcingProfile' })
+  const calendar = useWatch({ control, name: 'procurementSchedule' })
+  const setCalendar = (value) => setValue('procurementSchedule', value, { shouldDirty: true })
   const watchedMode = useWatch({ control, name: 'procurementMode' })
   const justificationStatus = useWatch({ control, name: 'justificationStatus' })
   const watchedAipEntry = useWatch({ control, name: 'aipEntryId' })
@@ -235,7 +244,7 @@ function EntryFormModal({ title, defaultValues, onSubmit, onClose }) {
     let cancelled = false
     const timer = setTimeout(() => {
       appApi
-        .fetchModeSuggestion(abc, watchedCategory)
+        .fetchModeSuggestion(abc, watchedCategory, sourcingProfile)
         .then((result) => {
           if (!cancelled) setSuggestion(result)
         })
@@ -248,7 +257,7 @@ function EntryFormModal({ title, defaultValues, onSubmit, onClose }) {
       cancelled = true
       clearTimeout(timer)
     }
-  }, [watchedAbc, watchedCategory])
+  }, [watchedAbc, watchedCategory, sourcingProfile])
 
   const submit = async (values) => {
     setServerError('')
@@ -549,6 +558,16 @@ function EntryFormModal({ title, defaultValues, onSubmit, onClose }) {
             <FormField allowUnavailable label="Quantity" type="number" registration={register('quantity')} />
           </div>
 
+          {watchedCategory === 'goods' && <label className="block text-sm text-navy">Goods classification and PS-DBM check
+            <select {...register('sourcingProfile')} className="mt-1 min-h-11 w-full rounded border border-border-muted bg-surface px-3">
+              <option value="">Pending verification</option>
+              <option value="nonCse">Non-CSE ? unavailable from PS-DBM</option>
+              <option value="unavailable">CSE ? unavailable from PS-DBM</option>
+              <option value="available">CSE ? available from PS-DBM</option>
+              <option value="generalService">General service (non-consulting)</option>
+            </select>
+            <span className="text-xs text-text-secondary">Record the source, stock check and market circumstances in the study and justification.</span>
+          </label>}
           {suggestion && (
             <div className="flex items-start gap-2 rounded border border-navy/10 bg-chip/40 p-3">
               <Info size={14} className="mt-0.5 shrink-0 text-navy" />
@@ -582,8 +601,8 @@ function EntryFormModal({ title, defaultValues, onSubmit, onClose }) {
             >
               <option value="">None / N/A (draft)</option>
               {PROCUREMENT_MODES.map((mode) => (
-                <option key={mode.key} value={mode.key}>
-                  {mode.label}
+                <option key={mode.key} value={mode.key} disabled={Boolean(suggestion?.ineligible?.[mode.key])}>
+                  {mode.label}{suggestion?.ineligible?.[mode.key] ? ' ? ineligible' : ''}
                 </option>
               ))}
             </select>
@@ -612,8 +631,37 @@ function EntryFormModal({ title, defaultValues, onSubmit, onClose }) {
 
       <LargeFormPage.Section
         title="Schedule and coding"
-        description="When it is needed and how it is tracked."
+        description="Final PPMPs require a dated schedule. Thresholds use the whole package."
       >
+        <fieldset className="mb-4 space-y-2 text-sm text-navy">
+          <legend>Procurement periods</legend>
+          <select className="min-h-11 rounded border bg-surface p-2" aria-label="Frequency" value={calendar?.frequency ?? ''}
+            onChange={e => setCalendar(e.target.value ? { periods: [], ...calendar, frequency: e.target.value } : null)}>
+            <option value="">Choose frequency (quarter range for indicative plans)</option>
+            {['monthly','quarterly','semestral','annual','custom'].map(x => <option key={x}>{x}</option>)}
+          </select>
+          {calendar && <>
+            <label className="block">Supply or service group
+              <select className="block w-full rounded border bg-surface p-2" value={calendar.supplyType ?? ''} onChange={e=>setCalendar({...calendar,supplyType:e.target.value})}>
+                <option value="">Choose a group</option>
+                {['Office supplies','Other supplies','Construction materials','Medicine','Food supplies','Vehicle repair and maintenance','ICT repair and maintenance','Fuel','Venue rental','Meals and snacks','Other'].map(t=><option key={t}>{t}</option>)}
+              </select>
+            </label>
+            <label className="block">Additional PR attachments
+              <input className="block w-full rounded border bg-surface p-2" maxLength={1500} placeholder="Market Scoping is linked automatically" value={calendar.attachments ?? ''} onChange={e=>setCalendar({...calendar,attachments:e.target.value})}/>
+            </label>
+            <p className="text-xs text-text-secondary">Set the PR cutoff 14 to 21 days before procurement. Leave it blank for 14 days. Late submissions require a plan amendment.</p>
+            {calendar.periods.map((row,i) => <div className="grid items-end gap-2 sm:grid-cols-2 lg:grid-cols-5" key={i}>
+              {['deadline','prDue','quantity','amount'].map(key => <label key={key} className="min-w-0">{{deadline:'Procurement date',prDue:'PR cutoff',quantity:'Quantity',amount:'Budget (PHP)'}[key]}
+                <input className="block min-h-11 w-full rounded border bg-surface p-2" type={['deadline','prDue'].includes(key) ? 'date' : 'number'} step={key === 'amount' ? '0.01' : '1'} value={row[key] ?? ''}
+                  onChange={e => setCalendar({ ...calendar, periods: calendar.periods.map((period,j) => j === i ? { ...period, [key]: e.target.value } : period) })} />
+              </label>)}
+              <button type="button" onClick={() => setCalendar({ ...calendar, periods: calendar.periods.filter((_,j) => i !== j) })}>Remove</button>
+            </div>)}
+            <button type="button" className="font-medium text-accent" onClick={() => setCalendar({ ...calendar, periods: [...calendar.periods, { deadline:'', quantity:1, amount:'' }] })}>+ Add period</button>
+            <input className="block w-full rounded border bg-surface p-2" aria-label="Rescheduling reason" placeholder="Reason for rescheduling or exception" value={calendar.reason ?? ''} onChange={e => setCalendar({ ...calendar, reason:e.target.value })} />
+          </>}
+        </fieldset>
         <div className="flex flex-col gap-4">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
@@ -1035,6 +1083,14 @@ function MarketScopingAppCard({ entry, canViewMs, canCreateMs, onOpenStudy, onCr
       icon={Scale}
       action={<Badge tone={badge.tone} dot>{badge.label}</Badge>}
     >
+      {entry.procurementSchedule && <section className="mb-4 space-y-1 text-sm">
+        <h3 className="font-semibold">PPMP schedule / {entry.procurementSchedule.supplyType ?? entry.procurementSchedule.frequency}</h3>
+        {entry.procurementSchedule.periods.map(r=><p key={r.deadline}>
+          {entry.procurementSchedule.supplyType && <>PR due <strong>{r.prDue || new Date(Date.parse(r.deadline)-14*86400000).toISOString().slice(0,10)}</strong> / </>}
+          Procurement {r.deadline} / {r.quantity} units / PHP {Number(r.amount).toLocaleString()}
+        </p>)}
+        <p>PR documents: Market Scoping{entry.procurementSchedule.attachments && ', '+entry.procurementSchedule.attachments}</p>
+      </section>}
       {ms?.linked ? (
         <div className="space-y-4">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
@@ -1364,6 +1420,8 @@ export default function AppEntries() {
             uacsCode: editing.uacsCode ?? '',
             justification: editing.justification ?? '',
             justificationStatus: editing.justificationStatus ?? (editing.justification ? 'provided' : ''),
+            sourcingProfile: editing.sourcingProfile ?? '',
+            procurementSchedule: editing.procurementSchedule ?? null,
             categoryDetails: editing.categoryDetails ?? '',
           }}
           onClose={() => setEditing(null)}

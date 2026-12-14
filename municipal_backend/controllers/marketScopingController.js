@@ -1,3 +1,4 @@
+import { indexedObservation } from "./priceIndexController.js";
 import { Op } from "sequelize";
 import {
   MarketScoping,
@@ -1474,10 +1475,11 @@ export const getMarketScopingPriceAnalysis = async (req, res) => {
 };
 
 export const createMarketScopingObservation = async (req, res) => {
-  const normalized = normalizeObservationPayload(req.body, { actorId: req.currentUser.id });
-
   const result = await withAuditTransaction(async (transaction, audit) => {
     const study = await loadAndLockEditableStudy(req, req.params.id, transaction);
+    const indexed = req.body.priceIndexId ? await indexedObservation(study, req.body, transaction) : null;
+    const normalized = normalizeObservationPayload(indexed ?? req.body, { actorId: req.currentUser.id });
+    if (indexed) normalized.priceIndexSnapshot = indexed.priceIndexSnapshot;
     await verifyChildLinks(study.id, normalized, transaction);
 
     const observation = await MarketScopingObservation.create(
@@ -1523,6 +1525,7 @@ export const updateMarketScopingObservation = async (req, res) => {
       transaction,
     });
     if (!existing) throw workflowError("Price observation not found for this study.", 404);
+    if (existing.priceIndexSnapshot) throw workflowError("Indexed observations are snapshots. Replace the observation in an editable study.",409);
 
     const beforeState = safeRecordState(existing);
     const wasExcluded = Boolean(existing.excludedFromAnalysis);
@@ -2106,6 +2109,22 @@ export const submitMarketScoping = async (req, res) => {
     ]);
 
     validateStudyForSubmission({ study, methods, observations, assessment });
+    const photos=await MarketScopingEvidence.findAll({
+      where:{marketScopingId:study.id},
+      include:[{model:Document,as:"document",attributes:["mimeType"]}],transaction
+    });
+    if(!items.length && study.appEntryId && !photos.some(p=>p.document?.mimeType?.startsWith("image/")) &&
+      ![study.description,...observations.map(o=>o.specifications || o.priceIndexSnapshot?.specifications)].some(v=>v?.trim()?.length>=8))
+      throw workflowError("Add a description, technical specifications or an item photo to the linked study.",400);
+    for(const item of items){
+      const sources=observations.filter(o=>!o.excludedFromAnalysis && (o.marketScopingItemId===item.id || (!o.marketScopingItemId && items.length===1)));
+      const illustrated=photos.some(p=>p.document?.mimeType?.startsWith("image/") &&
+        (items.length===1 || p.description?.toLowerCase().includes(item.itemName.toLowerCase())));
+      const detailed=[item.description,item.technicalSpecifications,...sources.map(o=>o.specifications || o.priceIndexSnapshot?.specifications)]
+        .some(s=>s?.trim().length>=8 && s.trim()!==item.itemName);
+      if(!illustrated && !detailed) throw workflowError("Add detailed specifications or a photo naming the item in its description: "+item.itemName,400);
+      if(!sources.length) throw workflowError("Link a BAC Price Index entry or specific market observation to "+item.itemName,400);
+    }
 
     const analysis = computeStudyPriceAnalysis(study, observations, items);
     const funnel = computeSupplierFunnel(suppliers);

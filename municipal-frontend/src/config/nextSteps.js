@@ -208,6 +208,9 @@ export const invoiceNext = (invoice) => {
   if (invoice.status === 'submitted') {
     return { status, action: 'Certify the voucher', owner: 'Municipal Accountant', dueAt: null, after: 'Treasury release' }
   }
+  if (invoice.status === 'certified' && !invoice.payment?.voucherApprovedAt) {
+    return { status, action: 'Review certifications and voucher approval', owner: 'Municipal Mayor', dueAt: null, after: 'Treasury release' }
+  }
   if (invoice.status === 'certified') {
     return { status, action: 'Release the payment', owner: 'Municipal Treasurer', dueAt: null, after: 'Paid' }
   }

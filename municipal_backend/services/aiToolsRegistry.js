@@ -1,3 +1,4 @@
+import { ProcurementEvidence } from "../models/procurementEvidenceModel.js";
 import { Op } from "sequelize";
 import { Type } from "@google/genai";
 import { Department } from "../models/departmentModel.js";
@@ -34,7 +35,7 @@ import {
 } from "./marketScopingPolicy.js";
 import { GPPB_MATRIX_PARAMETERS, CENTRAL_VIEW_PERMISSIONS } from "./marketScopingService.js";
 import {
-  suggestProcurementMode,
+  suggestProcurementMode, postingExemptionFor,
   requiresPrebidConference,
   procurementAmountError,
   minimumPostingDays,
@@ -686,13 +687,15 @@ async function handleCheckAppEntryCompliance(args = {}, ctx = {}, deps = {}) {
   ]);
 
   const abc = num(entry.abc);
-  const category = String(entry.category ?? "goods").toLowerCase();
+  const category = String(entry.category ?? "all").toLowerCase();
   const thresholds = resolveLguThresholds(lgu);
-  const modeSuggestion = suggestProcurementMode(abc, lgu, category);
+  const modeSuggestion = suggestProcurementMode(abc, lgu, category, entry.sourcingProfile);
   const modeLimitError = entry.procurementMode
-    ? procurementAmountError(abc, entry.procurementMode, lgu, category)
+    ? modeSuggestion.ineligible[entry.procurementMode] || procurementAmountError(abc, entry.procurementMode, lgu, category)
     : null;
-  const prebidMandatory = requiresPrebidConference(abc, lgu, category);
+  const selectedMode = entry.procurementMode || modeSuggestion.suggested;
+  const prebidMandatory = ["competitiveBidding","limitedSourceBidding","competitiveDialogue","unsolicitedOffer"].includes(selectedMode)
+    && requiresPrebidConference(abc, lgu, category);
   const marketScopingGate = evaluateAppMarketScopingGate({ entry, linkedStudies, policy });
 
   let budgetPoolCheck = null;
@@ -779,13 +782,20 @@ async function handleCheckAppEntryCompliance(args = {}, ctx = {}, deps = {}) {
       postingExemptionCeiling: thresholds.postingExemptionCeiling,
       prebidConferenceFloor: thresholds.prebidFloor,
     },
+    schedule: {
+      frequency: entry.procurementSchedule?.frequency ?? "quarter range",
+      periods: entry.procurementSchedule?.periods?.length ?? 0,
+      guidance: "Review deadlines against delivery lead times. Apply thresholds to the full package and document schedule changes.",
+    },
+    reviewGuidance: "Confirm market evidence, recorded justification and human approvals. Bidding differences require review of open obligations, funding restrictions and certified savings. Only authorized officers may post changes.",
     modeCompliance: {
       validForSelectedMode: !modeLimitError,
       modeLimitError,
       suggestedMode: modeSuggestion.suggested,
       rationale: modeSuggestion.rationale,
       citation: modeSuggestion.citation,
-      postingRequired: modeSuggestion.requiresPosting,
+      postingRequired: selectedMode === "directAcquisition" ? false :
+        selectedMode === "smallValueProcurement" ? abc > postingExemptionFor(lgu, category) : true,
       mandatoryPrebidConference: prebidMandatory,
     },
     marketScopingGate: {
@@ -795,7 +805,7 @@ async function handleCheckAppEntryCompliance(args = {}, ctx = {}, deps = {}) {
       studyRef: marketScopingGate.summary?.referenceNo ?? null,
       studyStatus: marketScopingGate.summary?.status ?? null,
       abcVsMedianDiffPct: marketScopingGate.summary?.abcVsMedianDiffPct ?? null,
-      policyGateMode: marketScopingGate.policy?.gateMode ?? "advisory",
+      policyGateMode: marketScopingGate.policy?.gateMode ?? "mandatory",
     },
     budgetPoolCheck,
     issues,
@@ -1262,10 +1272,16 @@ async function handleGetRfqComplianceStatus(args = {}, ctx = {}, deps = {}) {
   const category = String(rfq.category ?? "goods").toLowerCase();
   const modeKey = rfq.mode?.key ?? null;
   const minPostDays = minimumPostingDays(rfq);
-  const philgepsPosted = Boolean(rfq.philgepsPostedAt);
+  const records = await (deps.ProcurementEvidence ?? ProcurementEvidence).findAll({
+    where:{rfqId:rfq.id}, attributes:["channel","status","eventAt","vendorId"]
+  });
+  const external = records.find(row => row.channel === "philgeps" && row.status === "verified");
+  const philgepsPosted = Boolean(external?.eventAt);
+  const premisesVerified = records.some(row => row.channel === "premises" && row.status === "verified");
+  const invitations = new Set(records.filter(row=>row.channel==="invitation" && row.status==="recorded").map(row=>row.vendorId)).size;
   const postingDurationDays =
-    rfq.philgepsPostedAt && rfq.closingDate
-      ? Math.floor((new Date(rfq.closingDate).getTime() - new Date(rfq.philgepsPostedAt).getTime()) / DAY_MS)
+    philgepsPosted && rfq.closingDate
+      ? Math.floor((new Date(rfq.closingDate).getTime() - new Date(external.eventAt).getTime()) / DAY_MS)
       : null;
   const postingWindowCompliant =
     !rfq.postingRequired ||
@@ -1279,7 +1295,7 @@ async function handleGetRfqComplianceStatus(args = {}, ctx = {}, deps = {}) {
   const prebidReference = /consult/.test(category) ? "shortlist determination" : "PhilGEPS posting";
   const prebidTiming = checkPrebidTiming({
     // The solicitation has no shortlist determination timestamp. Leave that gap unverified.
-    referenceAt: prebidReference === "PhilGEPS posting" ? rfq.philgepsPostedAt : null,
+    referenceAt: prebidReference === "PhilGEPS posting" ? external?.eventAt ?? null : null,
     conferenceAt: rfq.prebidAt,
     deadlineAt: rfq.closingDate,
   });
@@ -1305,6 +1321,12 @@ async function handleGetRfqComplianceStatus(args = {}, ctx = {}, deps = {}) {
   );
 
   const complianceIssues = [];
+  if (modeKey === "smallValueProcurement" && invitations < 3) {
+    complianceIssues.push({ code:"SVP_DISTRIBUTION", severity:"high", message:"Document three distinct qualified RFQ recipients. One response permits evaluation, not automatic award.", ruleRef:"IRR 34.3(c)" });
+  }
+  if (minPostDays && !premisesVerified) {
+    complianceIssues.push({ code:"PREMISES_EVIDENCE",severity:"high",message:"Check physical posting evidence and the linked public notice before opening.",ruleRef:"IRR 50.3" });
+  }
   if (rfq.postingRequired && !philgepsPosted && !["draft", "cancelled"].includes(rfq.status)) {
     complianceIssues.push({
       code: "MISSING_PHILGEPS_POSTING",
@@ -1416,7 +1438,8 @@ async function handleGetRfqComplianceStatus(args = {}, ctx = {}, deps = {}) {
       postingRequired: Boolean(rfq.postingRequired),
       minimumPostingDays: minPostDays,
       philgepsPosted,
-      philgepsReferenceRecorded: Boolean(rfq.philgepsReference),
+      premisesVerified, invitations,
+      philgepsReferenceRecorded: philgepsPosted && Boolean(rfq.philgepsReference),
       postingDurationDays,
       postingWindowCompliant,
     },

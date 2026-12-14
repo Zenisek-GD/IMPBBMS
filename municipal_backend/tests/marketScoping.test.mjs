@@ -157,7 +157,7 @@ describe("MS-10: PPMP / APP Integration & Configurable Gate Policy", () => {
       mandatoryThresholdAbc: 200000,
       abcVarianceWarningPct: 12,
     });
-    assert.equal(custom.gateMode, "mandatoryAboveThreshold");
+    assert.equal(custom.gateMode, "mandatory");
     assert.equal(custom.mandatoryThresholdAbc, 200000);
     assert.equal(custom.abcVarianceWarningPct, 12);
 
@@ -207,7 +207,7 @@ describe("MS-10: PPMP / APP Integration & Configurable Gate Policy", () => {
       policy: DEFAULT_MARKET_SCOPING_POLICY,
       now,
     });
-    assert.equal(advisoryMissing.allowed, true);
+    assert.equal(advisoryMissing.allowed, false);
     assert.equal(advisoryMissing.readiness, "missing");
     assert.ok(advisoryMissing.warnings.some((w) => w.code === "MISSING_MARKET_SCOPING"));
 
@@ -232,7 +232,7 @@ describe("MS-10: PPMP / APP Integration & Configurable Gate Policy", () => {
     assert.equal(blockedExpired.allowed, false);
     assert.equal(blockedExpired.readiness, "expired");
 
-    // Below threshold stays advisory even in mandatoryAboveThreshold mode
+    // Legacy thresholds cannot waive the checklist
     const smallEntry = { ...entry, abc: 150000 };
     const smallAllowed = evaluateAppMarketScopingGate({
       entry: smallEntry,
@@ -240,13 +240,13 @@ describe("MS-10: PPMP / APP Integration & Configurable Gate Policy", () => {
       policy: custom,
       now,
     });
-    assert.equal(smallAllowed.allowed, true);
+    assert.equal(smallAllowed.allowed, false);
 
-    // mandatoryCompetitive blocks only competitiveBidding
+    // Legacy competitive-only settings cannot waive it either
     const compPolicy = parseMarketScopingPolicy({ gateMode: "mandatoryCompetitive" });
     assert.equal(
       evaluateAppMarketScopingGate({ entry, linkedStudies: [], policy: compPolicy, now }).allowed,
-      true
+      false
     );
     assert.equal(
       evaluateAppMarketScopingGate({

@@ -1,3 +1,4 @@
+import ProcurementFiles from '../../components/ui/ProcurementFiles'
 import OptionalWorkflowInput from '../../components/ui/OptionalWorkflowInput'
 import { useEffect, useState } from 'react'
 import { Receipt, Banknote, Plus, ShieldAlert } from 'lucide-react'
@@ -220,6 +221,8 @@ export default function Invoices() {
   // officers, so the two actions are gated separately. An Accountant sees
   // "Certify" and no release button; a Treasurer sees the reverse.
   const canCertify = permissions.has('payment.certify')
+  const [claim,setClaim]=useState(null)
+  const [voucher, setVoucher] = useState(null)
   const canRelease = permissions.has('payment.release')
   const canProcess = canCertify || canRelease
   const isSupplier = permissions.has('delivery.submitInvoice')
@@ -353,7 +356,7 @@ export default function Invoices() {
                               size="table"
                               variant="success"
                               disabled={busy}
-                              onClick={() => run(() => financeApi.certifyInvoice(invoice.id, 'certify'))}
+                              onClick={() => invoice.directPrId?setClaim(invoice):run(() => financeApi.certifyInvoice(invoice.id, 'certify'))}
                             >
                               Certify
                             </Button>
@@ -367,7 +370,10 @@ export default function Invoices() {
                             </Button>
                           </>
                         )}
-                        {canRelease && invoice.payment?.status === 'prepared' && (
+                        {invoice.payment?.status === 'prepared' && !invoice.payment.voucherApprovedAt && (
+                          permissions.has('payment.approveVoucher') ? <Button size="table" onClick={() => setVoucher(invoice.payment)}>Review voucher</Button> : <span>Awaiting voucher approval</span>
+                        )}
+                        {canRelease && invoice.payment?.voucherApprovedAt && invoice.payment?.status === 'prepared' && (
                           <Button
                             size="table"
                             variant="success"
@@ -390,6 +396,7 @@ export default function Invoices() {
       </Card>
 
       {correcting && <SubmitInvoiceModal invoice={correcting} onClose={() => setCorrecting(null)} onSubmitted={refresh} />}
+      {voucher && <VoucherReview voucher={voucher} onClose={() => setVoucher(null)} refresh={refresh} />}
       {releasing && <ReleasePaymentForm invoice={releasing} onClose={() => setReleasing(null)} onReleased={refresh} />}
       {submitting && <SubmitInvoiceModal onClose={() => setSubmitting(false)} onSubmitted={refresh} />}
 
@@ -422,6 +429,51 @@ export default function Invoices() {
           </div>
         </Modal>
       )}
+      {claim && <Modal title={'Direct Acquisition / '+claim.contractNo} onClose={()=>setClaim(null)}>
+        <form className="space-y-3 text-sm" onSubmit={async e=>{
+          e.preventDefault()
+          const details=Object.fromEntries(new FormData(e.currentTarget))
+          if(await run(()=>financeApi.certifyInvoice(claim.id,'certify',null,details))) setClaim(null)
+        }}>
+          <p>{claim.directClaim.supplier} / {claim.directClaim.receiptNo} / PHP {claim.amount}</p>
+          <p>Payee: {claim.directClaim.payee} / {claim.directClaim.method}</p>
+          <p>Authority: {claim.directClaim.reference} / Acceptance: {claim.directClaim.acceptance}</p>
+          <ProcurementFiles entityRef="prPacket" entityId={claim.directPrId} slots={{directReceipt:'Proof of purchase'}} />
+          <p>Record the accounting assessment. Enter zero where a deduction does not apply.</p>
+          {Object.entries({ewtAmount:'Expanded withholding tax',vatWithheldAmount:'VAT withheld',otherDeductions:'Other deductions',basis:'Assessment reference'}).map(([key,label])=>
+            <label key={key} className="block text-xs">{label}<input className="mt-1 block w-full rounded border bg-surface p-2" required type={key==='basis'?'text':'number'} name={key} min="0" step="0.01"/></label>)}
+          {actionError && <p role="alert" className="text-danger">{actionError}</p>}
+          <Button disabled={busy} type="submit">Certify and prepare voucher</Button>
+        </form>
+      </Modal>}
     </DashboardPage>
   )
+}
+
+function VoucherReview({ voucher, onClose, refresh }) {
+  const [basis,setBasis] = useState('approved')
+  const [error,setError] = useState('')
+  const [saving,setSaving] = useState(false)
+  const submit = async e => {
+    e.preventDefault()
+    setSaving(true)
+    try {
+      await financeApi.approveVoucher(voucher.id, Object.fromEntries(new FormData(e.currentTarget)))
+      refresh()
+      onClose()
+    } catch (err) { setError(err.response?.data?.message ?? 'Unable to record approval.'); setSaving(false) }
+  }
+  return <Modal title={voucher.disbursementNo} onClose={onClose}>
+    <form className="space-y-3 text-sm text-navy" onSubmit={submit}>
+      <p>Check the signed records for this voucher. Enter filing references only. Gross PHP {voucher.grossAmount} ? Net PHP {voucher.amount}</p>
+      <select aria-label="Approval basis" name="basis" className="w-full rounded border bg-surface p-2" value={basis} onChange={e => setBasis(e.target.value)}>
+        <option value="approved">Local chief executive approval</option>
+        <option value="recurring">Section 344 ? recurring administrative expense</option>
+      </select>
+      {Object.entries({departmentCertification:'Department head certification and approval',appropriation:'Budget certification',obligation:'Accounting obligation',funds:'Treasury funds certification',authority:'Signed approval or exception authority',...(basis === 'recurring' ? {exceptionReason:'Expense and grounds for the recurring exception'} : {})}).map(([key,label]) =>
+        <label key={key} className="block">{label}<input name={key} required maxLength={255} className="block w-full rounded border bg-surface p-2" /></label>)}
+      {error && <p role="alert">{error}</p>}
+      <Button type="submit" disabled={saving}>Confirm documented {basis === 'approved' ? 'approval' : 'exception'}</Button>
+    </form>
+  </Modal>
 }

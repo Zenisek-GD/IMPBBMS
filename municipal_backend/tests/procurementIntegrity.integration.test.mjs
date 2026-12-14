@@ -33,7 +33,7 @@ test('bid acceptance commits security, verification and audit atomically', { ski
   const role = await m.Role.create({ key: 'supplier', name: 'Supplier' });
   const user = await m.User.create({ name: 'Bidder', email: 'bidder@example.test', password: 'ExamplePassword123!', roleId: role.id, status: 'active' });
   user.Role = role;
-  const vendor = await m.Vendor.create({ businessName: 'Integrity vendor', userId: user.id, registrationStatus: 'verified', philgepsExpiry: '2035-01-01' });
+  const vendor = await m.Vendor.create({ businessName: 'Integrity vendor', userId: user.id, registrationStatus: 'verified', philgepsMembership:'platinum', philgepsRegistrationNo:'TEST', philgepsExpiry: '2035-01-01' });
   const mode = await m.ProcurementMode.create({ key: 'competitiveBidding', name: 'Competitive Bidding', requiresBidSecurity: true });
   const fiscalYear = Number(new Intl.DateTimeFormat('en', { year: 'numeric', timeZone: 'Asia/Manila' }).format(new Date()));
   const appropriation = await m.Appropriation.create({ fiscalYear, ordinanceNo: 'ORD-INTEGRITY', title: 'Audit test funding', amount: 1000, status: 'enacted' });

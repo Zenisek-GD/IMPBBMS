@@ -1,3 +1,4 @@
+import { assertDistribution } from "./procurementEvidenceController.js";
 import { Op } from "sequelize";
 import { fundingIncludes, fundingYearCondition, fundingYearOf } from "../services/fundingYear.js";
 import { readProcurementSchedule, assertApprovedSchedule, synchronizeSchedule } from "../services/procurementSchedule.js";
@@ -258,7 +259,7 @@ export const createRfq = async (req, res) => {
     return createEpaSolicitation(req, res);
   }
 
-  const pr = await PrHeader.findByPk(prHeaderId, { include: [{ model: AppEntry, as: "appEntry", attributes: ["category", "recoveryImport"] }] });
+  const pr = await PrHeader.findByPk(prHeaderId, { include: [{ model: AppEntry, as: "appEntry", attributes: ["category", "recoveryImport", "sourcingProfile", "abc"] }] });
   if (!pr) return res.status(400).json({ message: "That requisition does not exist." });
   assertRecoveryNotHeld(pr.appEntry);
 
@@ -274,7 +275,7 @@ export const createRfq = async (req, res) => {
 
   const abc = Number(pr.totalAmount);
   const lgu = await getLguProfile();
-  const suggestion = suggestProcurementMode(abc, lgu, category ?? "goods");
+  const suggestion = suggestProcurementMode(Number(pr.appEntry?.abc ?? abc), lgu, category, pr.appEntry?.sourcingProfile);
 
   // ── The mode is inherited, not chosen here ─────────────────────────────────
   // The BAC determines the mode on the requisition (step 19) before any
@@ -302,8 +303,9 @@ export const createRfq = async (req, res) => {
     });
   }
 
+  if((mode.key==="directAcquisition" && pr.reviewPacket) || pr.directPurchase) throw workflowError("Use Direct Acquisition on the approved PR. No solicitation is required.",409);
   const modeKey = mode.key;
-  const amountIssue = procurementAmountError(abc, modeKey, lgu, category ?? "goods");
+  const amountIssue = suggestion.ineligible[modeKey] || procurementAmountError(abc, modeKey, lgu, category ?? "goods");
   if (amountIssue) throw workflowError(amountIssue, 400);
   await assertNewAttemptAllowed({ prHeaderId: pr.id, modeKey });
 
@@ -323,7 +325,7 @@ export const createRfq = async (req, res) => {
       ...config,
       ...readProcurementSchedule(req.body, { mandatoryPrebid: requiresPrebidConference(abc, lgu, category ?? "goods"), draft: true }),
       schedulePreparedById: req.currentUser.id,
-      postingRequired: modeKey !== "smallValueProcurement" || abc > postingExemptionFor(lgu, category ?? "goods"),
+      postingRequired: modeKey !== "directAcquisition" && (modeKey !== "smallValueProcurement" || Number(pr.appEntry?.abc ?? abc) > postingExemptionFor(lgu, category ?? "goods")),
       prHeaderId,
       procurementModeId: mode.id,
       status: "draft",
@@ -393,8 +395,9 @@ const createEpaSolicitation = async (req, res) => {
     });
   }
 
-  const amountIssue = procurementAmountError(abc, mode.key, lgu, category ?? "goods");
+  const amountIssue = suggestProcurementMode(abc, lgu, category, appEntry.sourcingProfile).ineligible[mode.key] || procurementAmountError(abc, mode.key, lgu, category ?? "goods");
   if (amountIssue) throw workflowError(amountIssue, 400);
+  if(mode.key==="directAcquisition") throw workflowError("Direct Acquisition needs a final approved PR.",409);
   await assertNewAttemptAllowed({ appEntryId: appEntry.id, modeKey: mode.key });
   const rfq = await withSequenceRetry(() => withAuditTransaction(async (transaction, audit) => {
     await assertNewAttemptAllowed({ appEntryId: appEntry.id, modeKey: mode.key, transaction });
@@ -408,7 +411,7 @@ const createEpaSolicitation = async (req, res) => {
       ...config,
       ...readProcurementSchedule(req.body, { mandatoryPrebid: requiresPrebidConference(abc, lgu, category ?? "goods"), draft: true }),
       schedulePreparedById: req.currentUser.id,
-      postingRequired: mode.key !== "smallValueProcurement" || abc > postingExemptionFor(lgu, category ?? "goods"),
+      postingRequired: mode.key !== "directAcquisition" && (mode.key !== "smallValueProcurement" || abc > postingExemptionFor(lgu, category ?? "goods")),
       appEntryId: appEntry.id,
       isEarlyProcurement: true,
       procurementModeId: mode.id,
@@ -446,7 +449,7 @@ export const publishRfq = async (req, res) => {
     const minimumDays = minimumPostingDays(row);
     const earliestClose = new Date(now); earliestClose.setHours(0, 0, 0, 0); earliestClose.setDate(earliestClose.getDate() + minimumDays);
     if (minimumDays > 0 && new Date(row.closingDate) < earliestClose) throw workflowError(`${row.mode?.name ?? "This mode"} must stay open for at least ${minimumDays} calendar day(s) after posting. Move the closing date to ${earliestClose.toISOString().slice(0, 10)} or later.`, 400);
-    await row.update({ status: "published", publishDate: now.toISOString().slice(0, 10), schedulePublishedAt: row.schedulePublishedAt ?? now, publishedById: req.currentUser.id, philgepsPostedAt: row.postingRequired ? now : null, philgepsReference: req.body?.philgepsReference?.trim() || null }, { transaction });
+    await row.update({ status: "published", publishDate: now.toISOString().slice(0, 10), schedulePublishedAt: row.schedulePublishedAt ?? now, publishedById: req.currentUser.id, philgepsPostedAt: null, philgepsReference: null }, { transaction });
     await synchronizeSchedule(row, { transaction });
     const attempt = await ProcurementAttempt.findOne({ where: { rfqId: row.id }, transaction });
     const afterState = { status: "published", attemptId: attempt?.id, attemptNumber: attempt?.attemptNumber, schedule: scheduleSnapshot(row) };
@@ -722,7 +725,7 @@ export const submitBid = async (req, res) => {
   // The PhilGEPS Platinum certificate is valid for one year. The expiry was
   // being stored and never read, so a supplier whose registration lapsed years
   // ago could bid and win normally.
-  const eligibility = checkVendorEligibility(vendor);
+  const eligibility = checkVendorEligibility(vendor, { modeKey: isSmallValue && rfq.svpEligibilityDueStage !== "offer" ? "svpDeferred" : mode.key });
   if (!eligibility.eligible) {
     return res.status(403).json({ message: eligibility.reason });
   }
@@ -784,13 +787,13 @@ export const submitBid = async (req, res) => {
     throw workflowError("Bid submissions are closed. Review the current approved procurement schedule.");
   }
   if (price > Number(rfq.abc)) throw workflowError("The bid exceeds the current approved budget.", 400);
-  if (demoEnvelopes) {
+  {
     const currentVendor = await Vendor.findByPk(vendor.id, { transaction, lock: transaction.LOCK.UPDATE });
     if (!currentVendor || currentVendor.userId !== req.currentUser.id || currentVendor.registrationStatus !== "verified") {
       throw workflowError("Your registration must still be verified to submit a bid.", 403);
     }
-    const issue = demoPlatinumError(currentVendor);
-    if (issue) throw workflowError(issue, 403);
+    const check = checkVendorEligibility(currentVendor, { modeKey: isSmallValue && rfq.svpEligibilityDueStage !== "offer" ? "svpDeferred" : mode.key });
+    if (!check.eligible) throw workflowError(check.reason, 403);
   }
   if (await Bid.findOne({ where: { rfqId: rfq.id, vendorId: vendor.id, status: { [Op.ne]: "withdrawn" } }, transaction })) {
     throw workflowError("You have already submitted a bid for this opportunity.");
@@ -1032,6 +1035,7 @@ export const openBids = async (req, res) => {
     if (new Date() <= new Date(rfq.closingDate) || new Date() < new Date(rfq.openingDate)) throw workflowError("The official submission deadline and bid opening time must be reached before opening bids.");
 
     if (rfq.status !== "closed") throw workflowError("The procurement status changed. Reload before opening bids.");
+    await assertDistribution(rfq,transaction);
     if (requiresConferenceRecording(rfq)) {
       const conference = await LiveConferenceSession.findOne({
         where: { rfqId: rfq.id, purpose: "opening", status: "inProgress" }, transaction,
@@ -1406,7 +1410,7 @@ export const recommendAward = async (req, res) => {
   // between bidding and award, and a supplier can be blacklisted or let their
   // PhilGEPS registration lapse in that window. Awarding to an ineligible
   // supplier is the failure this catches.
-  const eligibility = checkVendorEligibility(bid.vendor);
+  const eligibility = checkVendorEligibility(bid.vendor, { modeKey: bid.rfq.mode.key });
   if (!eligibility.eligible) {
     await auditFromRequest(req, {
       actionType: AUDIT_ACTIONS.PERMISSION_DENIED,
@@ -1659,6 +1663,10 @@ export const approveAward = async (req, res) => {
     const lockedRfq = await Rfq.findByPk(award.rfqId, { transaction, lock: transaction.LOCK.UPDATE });
     await award.reload({ transaction, lock: transaction.LOCK.UPDATE });
     if (award.status !== "pendingHopeApproval" || lockedRfq.status !== "evaluated") throw workflowError("The procurement or award status changed. Reload before approving.");
+    const mode = await ProcurementMode.findByPk(lockedRfq.procurementModeId,{transaction});
+    const supplier = await Vendor.findByPk(award.vendorId,{transaction,lock:transaction.LOCK.UPDATE});
+    const supplierCheck = checkVendorEligibility(supplier,{modeKey:mode?.key});
+    if (!supplierCheck.eligible) throw workflowError(supplierCheck.reason,409);
     await assertAwardTechnicalReview({ id: award.bidId }, lockedRfq, { transaction });
     const noaDate = req.body?.noaDate || new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
     const today = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);

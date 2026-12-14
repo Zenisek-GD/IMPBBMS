@@ -19,6 +19,7 @@ const timelineActions = {
   "invoice.returned": "Invoice returned for correction",
   "invoice.certified": "Invoice certified",
   "payment.prepared": "Disbursement voucher prepared",
+  "payment.voucherApproved": "Voucher approval recorded",
   "payment.released": "Payment released",
 };
 

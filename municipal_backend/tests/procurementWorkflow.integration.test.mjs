@@ -60,7 +60,7 @@ test("procurement workflow and additive migration against isolated MySQL", { ski
     return rfq;
   };
   const makeBid = async (rfq, label, price) => {
-    const vendor = await m.Vendor.create({ businessName:`Test vendor ${serial} ${label}`, registrationStatus:"verified", philgepsRegistrationNo:`PG-${serial}-${label}`, philgepsExpiry:"2030-01-01" });
+    const vendor = await m.Vendor.create({ businessName:`Test vendor ${serial} ${label}`, registrationStatus:"verified", philgepsMembership:"platinum", philgepsRegistrationNo:`PG-${serial}-${label}`, philgepsExpiry:"2030-01-01" });
     return m.Bid.create({ rfqId:rfq.id, vendorId:vendor.id, totalBidPrice:price, blindLabel:label, status:"opened", technicalSubmitted:true, financialSealed:true });
   };
   const requirements = [{ requirement:"Published mandatory specification", complianceStatus:"compliant", findings:"All required evidence verified." }];

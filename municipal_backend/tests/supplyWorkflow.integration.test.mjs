@@ -76,6 +76,7 @@ test("Supply Office handoff, stage tracking and overdue email delivery", {
   const supplier = await addUser("QA Supplier", vendorRole);
   const otherSupplier = await addUser("Other Supplier", vendorRole);
   const accountant = await financeOfficer("municipalAccountant", "QA Accountant", "ACCTG", "payment.certify");
+  const mayor = await financeOfficer("hope","QA Mayor","OMAYOR","payment.approveVoucher");
   const treasurer = await financeOfficer("municipalTreasurer", "QA Treasurer", "TREAS", "payment.release");
   const vendor = await db.Vendor.create({ businessName: "Synthetic supplier", userId: supplier.id });
   const addContract = (label, category = "goods") => db.Contract.create({
@@ -84,7 +85,7 @@ test("Supply Office handoff, stage tracking and overdue email delivery", {
   });
   const purchase = await addContract("PO-SUPPLY-1");
   const service = await addContract("PO-SERVICE-1");
-  const users = new Map([inspector, otherInspector, supplier, otherSupplier, accountant, treasurer].map((user) => [user.id, user]));
+  const users = new Map([inspector, otherInspector, supplier, otherSupplier, accountant, mayor, treasurer].map((user) => [user.id, user]));
   const app = express();
   app.use(express.json());
   app.use((req, _res, next) => {
@@ -226,7 +227,7 @@ test("Supply Office handoff, stage tracking and overdue email delivery", {
     const date = new Date("2026-01-15T07:00:00Z");
     assert.equal(projectSupplyStage(delivery, { ...invoice.get({ plain: true }), status: "returned" }, date).startedAt.toISOString(), date.toISOString());
     const finance = { ...invoice.get({ plain: true }), status: "certified", payment: { id: 5, status: "prepared", preparedAt: date } };
-    assert.equal(projectSupplyStage(delivery, finance).key, "release");
+    assert.equal(projectSupplyStage(delivery, finance).key, "voucher");
     assert.equal(projectSupplyStage(delivery, { ...finance, status: "paid", payment: { ...finance.payment, status: "released", releasedAt: date } }).key, "paid");
     assert.equal(projectSupplyStage({ ...delivery.get({ plain: true }), contract: { status: "rescinded" } }, finance).overdue, false);
 
@@ -245,8 +246,12 @@ test("Supply Office handoff, stage tracking and overdue email delivery", {
     assert.equal((await request(supplier, path)).body.lastAction.remarks, "Correct the invoice reference");
     assert.equal((await request(supplier, `/finance/invoices/${id}/resubmit`, { amount: 600, supplierInvoiceRef: "QA-600-CORRECTED" })).status, 200);
     assert.equal((await request(accountant, `/finance/invoices/${id}/certify`, { decision: "certify" })).status, 200);
-    await assertStage(treasurer, "release", treasurer, "Disbursement voucher prepared");
+    await assertStage(accountant, "voucher", mayor, "Disbursement voucher prepared");
     const voucher = await db.Payment.findOne({ where: { invoiceId: id } });
+    const {documentedVoucher} = await import("./validationFixtures.mjs");
+    assert.equal((await request(treasurer, `/finance/payments/${voucher.id}/approve`, documentedVoucher)).status,403);
+    assert.equal((await request(mayor, `/finance/payments/${voucher.id}/approve`, documentedVoucher)).status,200);
+    await assertStage(treasurer, "release", treasurer, "Voucher approval recorded");
     assert.equal((await request(treasurer, `/finance/payments/${voucher.id}/release`, { method: "bankTransfer" })).status, 200);
     await assertStage(inspector, "paid", null, "Payment released");
     assert.equal((await purchase.reload()).status, "active");

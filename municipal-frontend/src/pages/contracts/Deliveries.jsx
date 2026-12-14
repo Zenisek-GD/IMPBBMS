@@ -1,3 +1,4 @@
+import OrderPacket from './OrderPacket'
 import OptionalWorkflowInput from '../../components/ui/OptionalWorkflowInput'
 import { useEffect, useState, useCallback } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
@@ -19,6 +20,8 @@ import DeliveryTracking from './DeliveryTracking'
 
 function InspectModal({ delivery, onClose, onDecided }) {
   const [remarks, setRemarks] = useState('')
+  const [received,setReceived]=useState({})
+  const [stock,setStock] = useState({})
   const [note, setNote] = useState('')
   const [acceptedValue, setAcceptedValue] = useState('')
   const [error, setError] = useState('')
@@ -31,6 +34,7 @@ function InspectModal({ delivery, onClose, onDecided }) {
       await contractsApi.inspectDelivery(delivery.id, {
         result,
         remarks,
+        ...stock,receivedItems:received,
         acceptedQuantityNote: note,
         // Only meaningful on acceptance; caps what the supplier may invoice
         // against this delivery. Sent as null when left blank.
@@ -47,6 +51,7 @@ function InspectModal({ delivery, onClose, onDecided }) {
 
   return (
     <Modal title={`${delivery.fulfillmentType === 'services' ? 'Review service completion' : 'Inspect delivery'} — ${delivery.contractNo}`} onClose={onClose}>
+      <OrderPacket delivery={delivery} received={received} setReceived={setReceived}/>
       <p className="mb-3 text-[13px] text-text-secondary">{delivery.description || 'No description given.'}</p>
 
       {delivery.fulfillmentType !== 'services' && <><label className="mb-1 block text-xs font-medium tracking-[0.02em] text-text-secondary">
@@ -58,7 +63,13 @@ function InspectModal({ delivery, onClose, onDecided }) {
         onChange={(event) => setNote(event.target.value)}
         placeholder="e.g. 40 of 40 units accepted"
         className="mb-3 w-full rounded border border-border-muted px-4 py-2 text-sm text-navy focus:border-navy focus:outline-none"
-      /></>}
+      />
+      {delivery.fulfillmentType === 'goods' && <fieldset className="mb-3 grid gap-2 sm:grid-cols-3">
+        <legend className="mb-1 text-sm">GSO stock receipt ? where applicable</legend>
+        {Object.entries({stockReference:'Stock card reference',stockUnit:'Unit',stockQuantity:'Received quantity'}).map(([key,label]) =>
+          <input key={key} className="min-w-0 rounded border bg-surface p-2 text-sm" aria-label={label} placeholder={label}
+            value={stock[key] ?? ''} onChange={e=>setStock({...stock,[key]:e.target.value})} />)}
+      </fieldset>}</>}
 
       <label className="mb-1 block text-xs font-medium tracking-[0.02em] text-text-secondary">
         Accepted value (₱) — caps what may be invoiced for this delivery

@@ -55,6 +55,7 @@ import { migrateAuditVisibility } from "./services/migrateAuditVisibility.js";
 import { migratePublicMessageProjectContext } from "./services/migratePublicMessageProjectContext.js";
 import { migrateBudgetControls } from "./services/migrateBudgetControls.js";
 import { migrateBudgetYearEnd } from "./services/migrateBudgetYearEnd.js";
+import { migrateClientValidation } from "./services/migrateClientValidation.js";
 import { migrateMarketScoping } from "./services/migrateMarketScoping.js";
 import { ensureDepartmentHierarchyColumns, migrateDepartmentHierarchy } from "./services/migrateDepartmentHierarchy.js";
 import { ensureProposalsToProcurementColumns, migrateProposalsToProcurement } from "./services/migrateProposalsToProcurement.js";
@@ -209,6 +210,9 @@ const run = async () => {
     console.log("Planning goal General / cross-sectoral choice added; existing sectors preserved.");
   }
 
+  // Existing databases need the new model columns before workflow backfills
+  // load complete requisitions, plans and invoices through Sequelize.
+  await migrateClientValidation();
   const procurement = await migrateProcurementWorkflow();
   console.log(`Procurement workflow migration complete: ${procurement.added.length} columns added; existing history preserved.`);
   const auditVisibility = await migrateAuditVisibility();

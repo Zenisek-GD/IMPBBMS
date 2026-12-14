@@ -204,7 +204,7 @@ test("payment release rechecks status under a database lock", async (t) => {
 });
 test("invoice return refuses a concurrently certified invoice", async (t) => {
   const transaction = { LOCK: { UPDATE: "UPDATE" } };
-  const invoice = { status: "submitted", async reload(options) { assert.equal(options.lock, "UPDATE"); this.status = "certified"; }, async update() { assert.fail("Must not overwrite certification"); } };
+  const invoice = { status: "submitted", contract: { async reload(options) { assert.equal(options.lock,"UPDATE"); } }, async reload(options) { assert.equal(options.lock, "UPDATE"); this.status = "certified"; }, async update() { assert.fail("Must not overwrite certification"); } };
   t.mock.method(Invoice, "findByPk", async () => invoice);
   t.mock.method(sequelize, "transaction", async fn => fn(transaction));
   await assert.rejects(certifyInvoice({ body: { decision: "return", remarks: "test" }, params: { id: 1 } }, {}), { code: "WORKFLOW_CONFLICT" });

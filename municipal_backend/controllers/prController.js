@@ -1,3 +1,8 @@
+import {Role} from "../models/roleModel.js";
+import {Permission} from "../models/permissionModel.js";
+import { brandDeclaration, brandIssue, manilaDate, periodIssue, prDeadline } from "../services/planSchedule.js";
+import { Document } from "../models/documentModel.js";
+import { readBudgetYearEnd } from "../services/budgetYearEndBalances.js";
 import { assertBacAction, committeeSnapshot } from "../services/procurementGovernance.js";
 import { actorAudit, workflowError } from "../services/workflowSupport.js";
 import { withAuditTransaction } from "../services/auditLog.js";
@@ -18,7 +23,7 @@ import { getLguProfile } from "../models/systemSettingModel.js";
 import { availableFor, nextObligationNo } from "../services/budgetLedger.js";
 import { ProjectAllocation } from "../models/budgetControlModel.js";
 import { projectFinancialPosition } from "../services/projectFinancials.js";
-import { cents, fiscalYearFilter } from "../services/financialCalculations.js";
+import { cents, difference, sumMoney, fiscalYearFilter } from "../services/financialCalculations.js";
 import { assertAppropriationCanIncurObligations } from "../services/budgetYearEndWorkflow.js";
 import { nextSequenceNo, withSequenceRetry } from "../services/sequenceNo.js";
 import { suggestProcurementMode } from "../services/procurementThresholds.js";
@@ -56,12 +61,16 @@ import { assertRecoveryNotHeld, recoveryField } from "../services/procurementRec
 // four signatures forged and the total raised past the APP balance, producing
 // no obligation and no audit entry. A whitelist is the fix; a blacklist would
 // have to be updated every time a column is added.
-const EDITABLE_PR_FIELDS = ["purpose", "dateRequired", "isEmergency", "justification", "justificationStatus"];
+const EDITABLE_PR_FIELDS = ["plannedDate", "purpose", "dateRequired", "isEmergency", "justification", "justificationStatus"];
 const editableHeader = (body, { creating = false } = {}) => {
   const header = pickEditable(body, EDITABLE_PR_FIELDS);
   if (creating || Object.hasOwn(header, "isEmergency")) header.isEmergency = procurementAnswer(header.isEmergency, "Emergency purchase");
   for (const key of ["dateRequired", "justification", "justificationStatus"]) {
     if (Object.hasOwn(header, key) && missingOptionalValue(header[key])) header[key] = null;
+  }
+  if(Object.hasOwn(header,"plannedDate")) {
+    if (!header.plannedDate) header.plannedDate=null;
+    else if (!validDateOnly(header.plannedDate)) throw workflowError("Choose a valid PPMP procurement date.",400);
   }
   return header;
 };
@@ -96,6 +105,11 @@ const withIncludes = {
 const serialize = (pr) => ({
   id: pr.id,
   prNumber: pr.prNumber,
+  plannedDate: pr.plannedDate,
+  procurementSchedule: pr.appEntry?.procurementSchedule,
+  reviewPacket: pr.reviewPacket,
+  directPurchase: pr.directPurchase,
+  routing: pr.routing ?? "standard",
   fiscalYear: pr.appEntry?.appropriation?.fiscalYear ?? pr.appEntry?.fiscalYear ?? null,
   purpose: pr.purpose,
   dateRequired: pr.dateRequired,
@@ -149,6 +163,7 @@ const serialize = (pr) => ({
   lineItems: (pr.lineItems ?? []).map((item) => ({
     id: item.id,
     description: item.description,
+    brandException: item.brandException,
     technicalSpecifications: item.technicalSpecifications,
     unit: item.unit,
     quantity: item.quantity == null ? null : Number(item.quantity),
@@ -187,25 +202,33 @@ export const remainingBalanceFor = async (appEntryId, { excludePrId, transaction
   const where = { appEntryId, status: { [Op.in]: LIVE_PR_STATUSES } };
   if (excludePrId) where.id = { [Op.ne]: excludePrId };
 
-  const committed = (await PrHeader.sum("totalAmount", { where, transaction })) ?? 0;
-
-  return {
-    abc: Number(appEntry.abc),
-    committed: Number(committed),
-    remaining: Number(appEntry.abc) - Number(committed),
-  };
+  // A locking read after the parent lock sees the latest committed reservations
+  // even when the transaction already established a repeatable-read snapshot.
+  const rows = await PrHeader.findAll({ where, transaction, lock: transaction?.LOCK?.UPDATE,
+    attributes: ["id", "prNumber", "totalAmount", "status", "updatedAt", "plannedDate"], order: [["id", "ASC"]] });
+  return reservationSummary(appEntry.abc, rows);
 };
+
+export function reservationSummary(abc, rows) {
+  const reservations = rows.filter(r => LIVE_PR_STATUSES.includes(r.status));
+  const committed = sumMoney(reservations, r => r.totalAmount);
+  const approved = sumMoney(reservations.filter(r => r.status === "approved"), r => r.totalAmount);
+  return { abc: Number(abc), committed, approved, pending: difference(committed, approved),
+    remaining: difference(abc, committed), reservations };
+}
 
 // What the IRR thresholds indicate for this requisition, and what else the
 // committee may lawfully choose. Returned as data rather than enforced, because
 // the determination is the BAC's — the system's job is to make sure the
 // committee cannot say it did not know the rule.
 export const getModeSuggestion = async (req, res) => {
-  const pr = await PrHeader.findByPk(req.params.id, { include: [{ model: AppEntry, as: "appEntry", attributes: ["category", "procurementMode", "justification"] }] });
+  const pr = await PrHeader.findByPk(req.params.id, { include: [{ model: AppEntry, as: "appEntry", attributes: ["category", "procurementMode", "justification", "sourcingProfile", "implementingUnitId", "abc"] }] });
   if (!pr) return res.status(404).json({ message: "Requisition not found." });
 
   const lgu = await getLguProfile();
-  const suggestion = suggestProcurementMode(Number(pr.totalAmount), lgu, pr.appEntry?.category ?? "all");
+  if (!pr.appEntry) throw workflowError("Restore the linked plan before requesting a recommendation.",409);
+  await assertDepartmentScope(req, pr.appEntry.implementingUnitId, PR_CENTRAL_PERMISSIONS, "requisitions");
+  const suggestion = suggestProcurementMode(Number(pr.appEntry.abc), lgu, pr.appEntry.category, pr.appEntry.sourcingProfile);
 
   const modes = await ProcurementMode.findAll({ order: [["sortOrder", "ASC"]] });
 
@@ -221,6 +244,7 @@ export const getModeSuggestion = async (req, res) => {
       citation: mode.citation,
       requiresJustification: mode.requiresJustification,
       requiresHopeApproval: mode.requiresHopeApproval,
+      unavailableReason: suggestion.ineligible[mode.key] || null,
       isSuggested: mode.key === suggestion.suggested,
     })),
   });
@@ -234,6 +258,18 @@ export const getAppBalance = async (req, res) => {
     excludePrId: req.query.excludePrId ? Number(req.query.excludePrId) : undefined,
   });
   if (!balance) return res.status(404).json({ message: "APP entry not found." });
+  if (appEntry.appropriationId && (req.permissions.has("budget.view") || req.permissions.has("audit.viewAll"))) {
+    const funding = await Appropriation.findByPk(appEntry.appropriationId);
+    const [report] = funding ? await readBudgetYearEnd([funding]) : [];
+    const project = report?.projects.find(row => row.id === appEntry.id);
+    if (project) balance.financial = {
+      awarded: sumMoney(project.packages, row => row.awarded ?? 0),
+      biddingDifference: sumMoney(project.packages, row => row.biddingDifference ?? 0),
+      obligated: project.netObligations, grossPayments: project.recordedPayments,
+      available: project.unobligatedBalance, underReview: project.savingsUnderReview,
+      validated: project.remainingValidatedSavings
+    };
+  }
   res.json(balance);
 };
 
@@ -261,7 +297,10 @@ const computeLineItems = (rawItems = [], { capitalizationThreshold }) => {
     // the client never supplies the line total. The asset class is derived the
     // same way and for the same reason: it decides which expense class the
     // purchase may be charged to, so it must not be assertable from the form.
+    const brandException=brandDeclaration(raw.brandException);
+    if (brandException===false) throw workflowError("Enter the specific unit, technical basis and a detailed justification for a brand reference.",400);
     items.push({
+      brandException,
       description: raw.description.trim(),
       technicalSpecifications: missingOptionalValue(raw.technicalSpecifications) ? null : raw.technicalSpecifications.trim(),
       unit: missingOptionalValue(raw.unit) ? null : raw.unit,
@@ -433,7 +472,19 @@ const validateRequisition = async (header, app, items, total, { transaction, exc
     }
   }
   const balance = await remainingBalanceFor(app.id, { excludePrId, transaction });
-  if (Number(total) > balance.remaining) throw workflowError(`The requisition total exceeds the APP entry's remaining balance of ${balance.remaining.toLocaleString()}.`, 409, { balance });
+  if(submitting) {
+    for(const item of items) {
+      const issue=brandIssue(item);
+      if(issue) throw workflowError(issue,400);
+    }
+    if(app.scopingCopy || app.procurementSchedule?.supplyType) {
+      const period=app.procurementSchedule?.periods?.find(r=>r.deadline===header.plannedDate);
+      const issue=periodIssue(period,manilaDate(),total,balance.reservations);
+      if(issue) throw workflowError(issue,409);
+      if(!app.scopingCopy?.studyId) throw workflowError("Attach the verified Market Scoping study to the PPMP before submitting.",409);
+    }
+  }
+  if (cents(total) > cents(balance.remaining)) throw workflowError(`The requisition total exceeds the APP entry's remaining balance of ${balance.remaining.toLocaleString()}.`, 409, { balance });
 };
 
 export const createPr = async (req, res) => {
@@ -508,7 +559,10 @@ export const transitionPr = async (req, res) => {
     } else if (!permission || !req.permissions.has(permission)) throw workflowError("You do not have permission to perform this action.", 403);
     if (action === "submit") await assertDepartmentScope(req, current.departmentId, PR_CENTRAL_PERMISSIONS, "requisitions", { transaction });
     if (["endorse", "certifyCash", "approve", "certify", "obligate", "determineMode"].includes(action) && current.requesterId === req.currentUser.id) throw workflowError("Another authorized officer must review or approve your requisition.", 403);
-    const result = evaluateTransition({ action, currentStatus: current.status, remarks });
+    const routing = action === "submit" ? (process.env.PR_ROUTING === "budgetFirst" ? "budgetFirst" : "standard") : current.routing;
+    if(action==="endorse" && current.reviewPacket && !current.reviewPacket.checked)
+      throw workflowError("The BAC Secretariat must check this PR and its Market Scoping copy first.",409);
+    const result = evaluateTransition({ action, currentStatus: current.status, remarks, routing });
     if (!result.ok) throw workflowError(result.message);
     const beforeState = prState(current);
     const existingObligations = await Obligation.findAll({ where: { prHeaderId: current.id }, transaction });
@@ -551,10 +605,10 @@ export const transitionPr = async (req, res) => {
     let modeRecord = null, suggestion = null, bac = null;
     if (action === "determineMode") {
       const lgu = await getLguProfile();
-      suggestion = suggestProcurementMode(Number(current.totalAmount), lgu, app?.category ?? "all");
+      suggestion = suggestProcurementMode(Number(app?.abc ?? current.totalAmount), lgu, app?.category, app?.sourcingProfile);
       const chosenKey = req.body.procurementModeKey ?? app?.procurementMode ?? suggestion.suggested;
       if (/negotiated/i.test(chosenKey)) throw workflowError("Negotiated Procurement requires approved failures, eligibility review and BAC approval. Start it from procurement attempt history.");
-      const amountIssue = procurementAmountError(Number(current.totalAmount), chosenKey, lgu, app?.category ?? "all");
+      const amountIssue = suggestion.ineligible[chosenKey] || procurementAmountError(Number(current.totalAmount), chosenKey, lgu, app?.category ?? "all");
       if (amountIssue) throw workflowError(amountIssue, 400);
       modeRecord = await ProcurementMode.findOne({ where: { key: chosenKey }, transaction });
       if (!modeRecord) throw workflowError(`Unknown procurement mode: ${chosenKey}.`, 400);
@@ -564,7 +618,15 @@ export const transitionPr = async (req, res) => {
       if (modeRecord.requiresHopeApproval && !req.body.hopeApprovalReference?.trim()) throw workflowError("Record the required prior HoPE approval reference for this procurement mode.");
       bac = await assertBacAction(req, { transaction });
     }
-    const changes = { status: result.to };
+    const changes = { status: result.to, ...(action === "submit" ? {routing} : {}) };
+    if (action === "return") changes.reviewPacket=null;
+    if(action==="submit" && app.scopingCopy) {
+      const period=app.procurementSchedule.periods.find(r=>r.deadline===current.plannedDate);
+      const attachments=app.procurementSchedule.attachments?.trim();
+      const files=await Document.findAll({where:{entityRef:"prPacket", entityId:current.id,docType:"requirements"},attributes:["id"],transaction});
+      if(attachments && !files.length) throw workflowError("Attach the additional PPMP documents before submitting.",409);
+      changes.reviewPacket={scopingCopy:app.scopingCopy,period,prDue:prDeadline(period),attachments,fileIds:files.map(d=>d.id)};
+    }
     if (action === "submit") Object.assign(changes, { returnRemarks: null, submittedAt: new Date() });
     if (action === "certifyCash") Object.assign(changes, { cashCertifiedAt: new Date(), cashCertifiedById: req.currentUser.id });
     if (action === "approve") Object.assign(changes, { mayorApprovedAt: new Date(), mayorApprovedById: req.currentUser.id });
@@ -612,6 +674,11 @@ export const transitionPr = async (req, res) => {
   // Each office is told when the requisition reaches its desk. Without this an
   // officer has to go looking for work that arrived in their queue, which is
   // how requisitions stall between signatures.
+  if(action==="submit" && pr.reviewPacket) await notifyByPermission("pr.review", {
+    type:NOTIFICATION_EVENTS.PR_APPROVED,title:`${pr.prNumber} needs BAC pre-check`,
+    body:"Check the PPMP, generic technical specifications, scoping copy and attachments before endorsement.",
+    link:"/purchase-requisitions",refEntity:"pr",refId:pr.id,severity:"info"
+  });
   const HANDOFF = {
     pendingCashCertification: {
       permission: "pr.certifyCash",
@@ -626,7 +693,7 @@ export const transitionPr = async (req, res) => {
     pendingBudgetCertification: {
       permission: "pr.certify",
       title: `${pr.prNumber} awaiting appropriation certification`,
-      body: `₱${amount}, approved by the Mayor. Certify the appropriation and identify the funding source.`,
+      body: `₱${amount}, ready for budget review. Certify the appropriation and identify the funding source.`,
     },
     pendingAccountantObligation: {
       permission: "pr.obligate",
@@ -666,11 +733,12 @@ export const transitionPr = async (req, res) => {
     // Whoever publishes RFQs needs to know there is something to advertise —
     // and now also which mode the committee determined, since the solicitation
     // no longer chooses one.
-    await notifyByPermission("bidding.publish", {
+    const direct=modeRecord?.key==="directAcquisition" && pr.reviewPacket;
+    await notifyByPermission(direct?"pr.approve":"bidding.publish", {
       type: NOTIFICATION_EVENTS.PR_APPROVED,
       title: `${pr.prNumber} ready for procurement`,
       body: `₱${amount} — ${modeRecord?.name ?? "mode determined"} (${modeRecord?.citation ?? ""}).`,
-      link: "/secretariat/rfq",
+      link: direct?"/purchase-requisitions":"/secretariat/rfq",
       refEntity: "pr",
       refId: pr.id,
       severity: "info",
@@ -678,4 +746,43 @@ export const transitionPr = async (req, res) => {
   }
 
   res.json(serialize(await PrHeader.findByPk(pr.id, withIncludes)));
+};
+
+const eligibleCanvassers=(transaction)=>User.findAll({
+  where:{status:"active"},attributes:["id","name"],
+  include:[{model:Role,required:true,attributes:[],include:[{model:Permission,where:{key:"bidding.publish"},required:true,attributes:[],through:{attributes:[]}}]}],
+  transaction,order:[["name","ASC"]]
+});
+export const listCanvassers=async(req,res)=>res.json(await eligibleCanvassers());
+
+export const reviewIntake=async(req,res)=>{
+  if(!req.permissions.has("pr.review")) throw workflowError("BAC Secretariat access required.",403);
+  const {decision,reference}=req.body;
+  if(!["check","return"].includes(decision) || typeof reference!=="string" || !reference.trim() || reference.length>500)
+    throw workflowError("Enter a signed BAC check reference or the reason for return.",400);
+  await withAuditTransaction(async(transaction,audit)=>{
+    const pr=await PrHeader.findByPk(req.params.id,{transaction,lock:transaction.LOCK.UPDATE});
+    if(!pr || pr.status!=="pendingDepartmentHeadEndorsement" || !pr.reviewPacket || pr.reviewPacket.checked)
+      throw workflowError("This PR is not awaiting BAC pre-check.",409);
+    if(pr.requesterId===req.currentUser.id) throw workflowError("A different officer must check the PR.",403);
+    assertRecoveryNotHeld(await AppEntry.findByPk(pr.appEntryId,{transaction}));
+    const beforeState=recordState(pr);
+    const check=decision==="check";
+    const checked={reference:reference.trim(),by:req.currentUser.name,userId:req.currentUser.id,at:new Date().toISOString()};
+    if(check){
+      const designated=Number(req.body.canvasserId || req.currentUser.id);
+      const candidate=designated===req.currentUser.id && req.permissions.has("bidding.publish")?req.currentUser:
+        (await eligibleCanvassers(transaction)).find(u=>u.id===designated);
+      if(!candidate) throw workflowError("Designate an active authorized canvasser for any SVP invitations.",400);
+      checked.canvasserId=candidate.id;
+      checked.canvasser=candidate.name;
+    }
+    await pr.update(check?{reviewPacket:{...pr.reviewPacket,checked}}:{status:"returned",returnRemarks:reference.trim(),reviewPacket:null},{transaction});
+    await audit(actorAudit(req,{actionType:"pr.intake",entityRef:"pr",entityId:pr.id,summary:pr.prNumber+" BAC "+decision,beforeState,afterState:recordState(pr)}));
+    const dept=await Department.findByPk(pr.departmentId,{transaction});
+    await notifyUsers([pr.requesterId,check?dept?.headUserId:null],{type:check?NOTIFICATION_EVENTS.PR_APPROVED:NOTIFICATION_EVENTS.PR_RETURNED,
+      title:pr.prNumber+(check?" ready for department endorsement":" returned by BAC"),body:reference.trim(),refEntity:"pr",refId:pr.id,
+      link:"/purchase-requisitions",severity:check?"info":"danger"},{transaction});
+  });
+  res.json({ok:true});
 };

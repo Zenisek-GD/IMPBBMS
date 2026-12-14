@@ -32,12 +32,13 @@ export async function projectFinancialPositions(appEntryIds, { transaction, incl
   const awards = rfqs.length ? await Award.findAll(scope("rfqId", rfqs.map((row) => row.id))) : [];
   const contracts = awards.length ? await Contract.findAll(scope("awardId", awards.map((row) => row.id))) : [];
   const invoices = contracts.length ? await Invoice.findAll(scope("contractId", contracts.map((row) => row.id))) : [];
+  if(prIds.length) invoices.push(...await Invoice.findAll(scope("directPrId",prIds)));
   const payments = invoices.length ? await Payment.findAll(scope("invoiceId", invoices.map((row) => row.id))) : [];
   const prProject = new Map(prs.map((row) => [Number(row.id), Number(row.appEntryId)]));
   const rfqProject = new Map(rfqs.map((row) => [Number(row.id), prProject.get(Number(row.prHeaderId)) ?? Number(row.appEntryId)]));
   const awardProject = new Map(awards.map((row) => [Number(row.id), rfqProject.get(Number(row.rfqId))]));
   const contractProject = new Map(contracts.map((row) => [Number(row.id), awardProject.get(Number(row.awardId))]));
-  const invoiceProject = new Map(invoices.map((row) => [Number(row.id), contractProject.get(Number(row.contractId))]));
+  const invoiceProject = new Map(invoices.map((row) => [Number(row.id), (row.directPrId?prProject.get(Number(row.directPrId)):contractProject.get(Number(row.contractId)))]));
   return new Map(entries.map((entry) => {
     const id = Number(entry.id);
     const archived = entry.recoveryImport?.demonstrationCompletion;
@@ -47,7 +48,7 @@ export async function projectFinancialPositions(appEntryIds, { transaction, incl
       plannedAmount: entry.abc,
       allocations: allocations.filter((row) => Number(row.appEntryId) === id),
       obligations: obligations.filter((row) => prProject.get(Number(row.prHeaderId)) === id),
-      invoices: invoices.filter((row) => includeSettlement && (!historical || row.contractId !== archived?.contractId) && contractProject.get(Number(row.contractId)) === id),
+      invoices: invoices.filter((row) => includeSettlement && (!historical || row.contractId !== archived?.contractId) && (row.directPrId?prProject.get(Number(row.directPrId)):contractProject.get(Number(row.contractId))) === id),
       payments: payments.filter((row) => includeSettlement && (!historical || (row.invoiceId !== archived?.invoiceId && row.id !== archived?.paymentId)) && invoiceProject.get(Number(row.invoiceId)) === id),
       closeouts: closeouts.filter((row) => Number(row.sourceProjectId) === id),
       settlements,

@@ -1,3 +1,5 @@
+import { packetAccess, requirePacket } from "../services/procurementPacket.js";
+const packetRefs=["prPacket","gsoPhoto","orderPacket"];
 import { Op } from "sequelize";
 import { Document, DOCUMENT_METADATA_ATTRIBUTES } from "../models/documentModel.js";
 import { Vendor } from "../models/vendorModel.js";
@@ -41,6 +43,7 @@ import {
 // supplier must reach their own documents and nobody else's, while reviewers
 // need to reach everyone's. Returns { read, write } for the caller.
 export const accessFor = async (req, entityRef, entityId, { docType } = {}) => {
+  if(packetRefs.includes(entityRef)) return packetAccess(req,entityRef,entityId,docType);
   const has = (permission) => req.permissions.has(permission);
 
   // The vendor profile belonging to this caller, if any.
@@ -241,7 +244,7 @@ export const uploadDocument = async (req, res) => {
   const filename = safeFilename(req.file.originalname);
   const checksum = checksumOf(req.file.buffer);
 
-  if (["rfq", "twgAssessment", "budgetControlRequest", "marketScoping"].includes(entityRef)) {
+  if ([...packetRefs, "rfq", "twgAssessment", "budgetControlRequest", "marketScoping"].includes(entityRef)) {
     const document = await withAuditTransaction(async (transaction, audit) => {
       if (entityRef === "budgetControlRequest") {
         const request = await BudgetControlRequest.findByPk(entityId, { transaction, lock: transaction.LOCK.UPDATE });
@@ -349,7 +352,8 @@ export const uploadDocument = async (req, res) => {
           })
         );
         return created;
-      } else await lockTechnicalAttachment(req, entityRef, Number(entityId), transaction, { docType });
+      } else if(packetRefs.includes(entityRef)) await requirePacket(req,entityRef,Number(entityId),docType,transaction);
+      else await lockTechnicalAttachment(req, entityRef, Number(entityId), transaction, { docType });
       // New evidence is appended, never substituted for an official old file.
       const created = await Document.create({ filename, mimeType: req.file.mimetype, sizeBytes: req.file.size, content: req.file.buffer, checksum, entityRef, entityId: Number(entityId), docType: docType ?? null, label: label ?? null, uploadedById: req.currentUser.id, uploadedAt: new Date() }, { transaction });
       await audit(actorAudit(req, { actionType: "document.uploaded", entityRef, entityId: Number(entityId), summary: "Supporting procurement evidence uploaded.", afterState: { documentId: created.id, filename, checksum, docType: docType ?? null } }));
@@ -469,7 +473,7 @@ export const deleteDocument = async (req, res) => {
     attributes: DOCUMENT_METADATA_ATTRIBUTES,
   });
   if (!document) return res.status(404).json({ message: "Document not found." });
-  if (["rfq", "budgetControlRequest"].includes(document.entityRef)) throw workflowError("Official evidence is permanently preserved. Attach an additional supporting record instead of deleting it.");
+  if ([...packetRefs, "rfq", "budgetControlRequest"].includes(document.entityRef)) throw workflowError("Official evidence is permanently preserved. Attach an additional supporting record instead of deleting it.");
 
   if (document.entityRef === "marketScoping") {
     await withAuditTransaction(async (transaction, audit) => {

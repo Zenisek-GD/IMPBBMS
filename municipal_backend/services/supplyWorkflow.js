@@ -21,6 +21,8 @@ export const SUPPLY_STAGES = {
     nextAction: "Review the return remarks, correct the invoice and resubmit it." },
   certification: { label: "Invoice certification", office: "Municipal Accounting Office", permission: "payment.certify", hours: 72,
     nextAction: "Review the submitted invoice and record the certification or return decision." },
+  voucher: { label: "Voucher approval", office: "Office of the Mayor", permission: "payment.approveVoucher", hours: 72,
+    nextAction: "Verify the department head approval, certifications and chief executive authority or documented exception." },
   release: { label: "Payment release", office: "Municipal Treasurer's Office", permission: "payment.release", hours: 72,
     nextAction: "Review the prepared voucher and record payment release through the existing workflow." },
   paid: { label: "Payment released" },
@@ -41,11 +43,13 @@ export const supplyConfig = (env = process.env) => {
       invoice: number("SUPPLY_INVOICE_HOURS", 120),
       correction: number("SUPPLY_CORRECTION_HOURS", 120),
       certification: number("SUPPLY_CERTIFICATION_HOURS", 72),
+      voucher: number("SUPPLY_VOUCHER_HOURS", 72),
       release: number("SUPPLY_RELEASE_HOURS", 72),
     },
     offices: {
       inspection: env.SUPPLY_OFFICE_CODE?.trim() || "GSO",
       certification: env.SUPPLY_ACCOUNTING_CODE?.trim() || "ACCTG",
+      voucher: env.SUPPLY_MAYOR_CODE?.trim() || "OMAYOR",
       release: env.SUPPLY_TREASURY_CODE?.trim() || "TREAS",
     },
     reminderHours: number("SUPPLY_ALERT_REMINDER_HOURS", 48, 0),
@@ -108,8 +112,8 @@ export function projectSupplyStage(delivery, invoice, returnedAt, {
       startedAt = invoice.submittedAt;
       sourceId = invoice.id;
     } else if (invoice?.status === "certified" && payment?.status === "prepared") {
-      stage = "release";
-      startedAt = payment.preparedAt;
+      stage = payment.voucherApproval?.at ? "release" : "voucher";
+      startedAt = payment.voucherApproval?.at ?? payment.preparedAt;
       sourceId = payment.id;
     }
   }

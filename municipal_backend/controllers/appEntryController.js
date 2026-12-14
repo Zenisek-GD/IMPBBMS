@@ -5,7 +5,8 @@ import { AppEntry, AppEvidenceWorksheet, QUARTERS, PLAN_STAGE_LABELS, PLAN_CYCLE
 import { Department } from "../models/departmentModel.js";
 import { User } from "../models/userModel.js";
 import { getLguProfile } from "../models/systemSettingModel.js";
-import { suggestProcurementMode } from "../services/procurementThresholds.js";
+import { scheduleError, officeScheduleError } from "../services/planSchedule.js";
+import { procurementAmountError, suggestProcurementMode } from "../services/procurementThresholds.js";
 import { Appropriation } from "../models/appropriationModel.js";
 import { AipEntry, InvestmentProgram } from "../models/investmentProgramModel.js";
 import { BudgetProposalLine, BudgetProposal, ExecutiveBudget } from "../models/budgetPreparationModel.js";
@@ -50,6 +51,7 @@ import {
 const CONTINGENCY_RATE = 0.04;
 
 const MARKET_SCOPING_SUMMARY_ATTRS = [
+  "category", "departmentId", "fiscalYear",
   "id",
   "referenceNo",
   "version",
@@ -79,6 +81,7 @@ const loadLinkedStudiesMap = async (entries, { transaction } = {}) => {
     const studies = await MarketScoping.findAll({
       where: { appEntryId: { [Op.in]: ids }, isLatestRevision: true },
       attributes: MARKET_SCOPING_SUMMARY_ATTRS,
+      lock: transaction?.LOCK?.UPDATE,
       order: [["version", "DESC"], ["id", "DESC"]],
       transaction,
     });
@@ -111,6 +114,9 @@ const serialize = (entry, { marketScopingStudies = null, marketScopingPolicy = n
   quantity: entry.quantity,
   fundSource: entry.fundSource,
   accountCode: entry.accountCode,
+  sourcingProfile: entry.sourcingProfile,
+  procurementSchedule: entry.procurementSchedule,
+  scopingCopy: entry.scopingCopy,
   targetStartQuarter: entry.targetStartQuarter,
   targetCompletionQuarter: entry.targetCompletionQuarter,
   justification: entry.justification,
@@ -253,6 +259,7 @@ const EDITABLE_APP_FIELDS = [
   "quantity",
   "fundSource",
   "accountCode",
+  "sourcingProfile", "procurementSchedule",
   "targetStartQuarter",
   "targetCompletionQuarter",
   "justification",
@@ -424,7 +431,9 @@ const validateModeAgainstCeilings = async (entry) => {
   if (!mode) return null;
 
   const lgu = await getLguProfile();
-  const suggestion = suggestProcurementMode(Number(entry.abc), lgu, entry.category);
+  const suggestion = suggestProcurementMode(Number(entry.abc), lgu, entry.category, entry.sourcingProfile);
+  const issue = suggestion.ineligible[mode] || procurementAmountError(entry.abc, mode, lgu, entry.category);
+  if (issue) return issue;
 
   if (mode === suggestion.suggested) return null;
 
@@ -854,7 +863,7 @@ export const getModeSuggestion = async (req, res) => {
 
   const lgu = await getLguProfile();
   const category = ["goods", "infrastructure", "consulting"].includes(req.query.category) ? req.query.category : "all";
-  res.json({ lgu, ...suggestProcurementMode(abc, lgu, category) });
+  res.json({ lgu, ...suggestProcurementMode(abc, lgu, category, req.query.sourcingProfile) });
 };
 
 const lockFundingLines = async (ids, transaction) => {
@@ -967,6 +976,12 @@ const validatePlanLinks = async (payload, { excludeAppEntryId, transaction, draf
       payload.budgetProposalLineId = origin.budgetProposalLineId;
     }
   }
+  if (!draft) {
+    const office = await Department.findByPk(payload.implementingUnitId,{ transaction });
+    const parent = office?.parentDepartmentId ? await Department.findByPk(office.parentDepartmentId,{transaction}) : office;
+    const issue = scheduleError(payload) || officeScheduleError(payload,parent?.code);
+    if (issue) throw workflowError(issue, 400);
+  }
   const modeError = draft ? null : await validateModeAgainstCeilings(payload);
   if (modeError) throw workflowError(modeError, 400);
 };
@@ -1029,6 +1044,10 @@ export const updateAppEntry = async (req, res) => {
     }
     if (!Object.hasOwn(body, "budgetProposalLineId") && merged.budgetProposalLineId !== current.budgetProposalLineId) {
       body.budgetProposalLineId = merged.budgetProposalLineId;
+    }
+    if (current.procurementSchedule?.periods?.length && Object.hasOwn(body, "procurementSchedule")) {
+      const issue = scheduleError(merged, current.procurementSchedule);
+      if (issue) throw workflowError(issue, 400);
     }
     await current.update(body, { transaction });
     await audit(actorAudit(req, { actionType: "app.updated", entityRef: "appEntry", entityId: current.id, summary: `${current.projectTitle}: procurement plan updated`, beforeState, afterState: recordState(current) }));
@@ -1115,6 +1134,8 @@ export const carryForwardAppEntry = async (req, res) => {
       papCode: lockedSource.papCode,
       uacsCode: lockedSource.uacsCode,
       category: lockedSource.category,
+      sourcingProfile: lockedSource.sourcingProfile,
+      procurementSchedule: lockedSource.procurementSchedule,
       procurementMode: req.body?.procurementMode ?? lockedSource.procurementMode,
       abc: req.body?.abc != null && req.body.abc !== "" ? Number(req.body.abc) : Number(lockedSource.abc),
       unit: lockedSource.unit,
@@ -1288,7 +1309,12 @@ export const transitionAppEntry = async (req, res) => {
     const changes = { status: result.to };
 
     if (action === "return") changes.returnRemarks = remarks.trim();
-    if (action === "submit") changes.returnRemarks = null;
+    if (action === "submit") {
+      changes.returnRemarks = null;
+      const {studyId, referenceNo, version} = marketScopingGate.summary;
+      changes.scopingCopy = studyId ? {studyId,referenceNo,version} : null;
+      changes.prReminders = null;
+    }
 
     // A revised line goes back to draft and must travel the whole approval
     // chain again — consolidation, certification, approval. That is the point:

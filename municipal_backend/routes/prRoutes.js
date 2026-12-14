@@ -1,5 +1,9 @@
+import { printPr } from "../controllers/prPrintController.js";
+import { directPurchase } from "../controllers/directPurchaseController.js";
 import express from "express";
 import {
+  listCanvassers,
+  reviewIntake,
   listPrs,
   createPr,
   updatePr,
@@ -11,6 +15,7 @@ import { requirePermission, requireAnyPermission } from "../middleware/permissio
 
 const router = express.Router();
 
+router.get("/canvassers", requirePermission("pr.review"),listCanvassers);
 router.get("/", requirePermission("pr.view"), listPrs);
 
 // Real-time remaining APP balance while drafting (Section 5.3).
@@ -47,6 +52,9 @@ router.post(
 // available alternatives and the citation behind each. Read by the BAC's mode
 // determination form so the committee sees the rule before it decides, rather
 // than being told afterwards that its choice needed a justification.
+router.get("/:id/print", requirePermission("pr.view"), printPr);
 router.get("/:id/mode-suggestion", requirePermission("pr.determineMode"), getModeSuggestion);
 
+router.post("/:id/intake", requirePermission("pr.review"), reviewIntake);
+router.post("/:id/direct",requireAnyPermission("pr.approve","pr.endorse"),directPurchase);
 export default router;

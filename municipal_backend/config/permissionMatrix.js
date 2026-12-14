@@ -228,6 +228,10 @@ export const PERMISSIONS = [
   { key: "delivery.submitInvoice", module: "delivery", description: "Submit invoices as a supplier" },
   { key: "payment.view", module: "delivery", description: "View invoices and disbursement vouchers" },
   { key: "payment.certify", module: "delivery", description: "Certify invoices and prepare disbursement vouchers" },
+  { key: "payment.approveVoucher", module: "delivery", description: "Approve a documented disbursement voucher or attest a recurring-expense exception" },
+  { key: "bidding.verifyPosting", module: "bidding", description: "Independently review external RFQ posting evidence" },
+  { key: "priceIndex.manage", module: "marketScoping", description: "Create reference price revisions" },
+  { key: "priceIndex.verify", module: "marketScoping", description: "Verify or reject reference price revisions" },
   { key: "payment.release", module: "delivery", description: "Release disbursements from the treasury" },
 
   // Budget
@@ -405,6 +409,7 @@ export const ROLE_PERMISSIONS = {
   ],
 
   hope: [
+    "payment.view", "payment.approveVoucher",
     "budget.approveControl",
     "template.view", "document.approve",
     // The Mayor's own acts in the planning and budgeting chain: naming the
@@ -478,6 +483,7 @@ export const ROLE_PERMISSIONS = {
   // Granting both here would let the Chairperson approve their own
   // recommendation and collapse that separation of duties.
   bacChairperson: [
+    "priceIndex.verify", "bidding.verifyPosting",
     "template.view", "document.generate",
     "app.view",
     "marketScoping.view", "marketScoping.return", "marketScoping.verify", "marketScoping.viewAudit",
@@ -511,6 +517,7 @@ export const ROLE_PERMISSIONS = {
   // whose Chairperson was on leave could never lawfully sit — and the system
   // had no way to express that, so it simply counted heads.
   bacViceChairperson: [
+    "priceIndex.verify", "bidding.verifyPosting",
     "app.view",
     "marketScoping.view", "marketScoping.return", "marketScoping.verify", "marketScoping.viewAudit",
     "pr.view", "pr.determineMode",
@@ -547,6 +554,7 @@ export const ROLE_PERMISSIONS = {
   // verified registration is handed to Admin/IT rather than turned into access
   // here. `bidding.publish` is what admits them to this queue.
   bacSecretariat: [
+    "priceIndex.manage",
     "template.view", "template.manage", "document.generate", "document.publish", "document.void",
     "planning.view",
     "app.view", "app.consolidate", "app.revise",

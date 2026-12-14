@@ -58,6 +58,7 @@ function BidModal({ rfq, profile, onClose, onSubmitted }) {
   const isSmallValue = rfq.modeKey === 'smallValueProcurement'
   const demo = rfq.demoBidEnvelopes === true
   const manilaToday = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Manila' }).format(new Date())
+  const requiresPlatinum = ['competitiveBidding','limitedSourceBidding','competitiveDialogue','unsolicitedOffer','directSales'].includes(rfq.modeKey)
   const platinumReady = profile?.philgepsMembership === 'platinum' && profile.philgepsRegistrationNo && profile.philgepsExpiry >= manilaToday
   const acceptsOwnershipDeclaration = ['competitiveBidding', 'limitedSourceBidding', 'competitiveDialogue', 'unsolicitedOffer'].includes(rfq.modeKey)
 
@@ -230,6 +231,8 @@ function BidModal({ rfq, profile, onClose, onSubmitted }) {
 
       <div className="mt-3 space-y-2 text-xs text-text-secondary">
         <SolicitationDetails rfq={rfq} />
+        {requiresPlatinum && !platinumReady && <p role="status" className="text-sm text-warning">Ask the BAC to record your current PhilGEPS Platinum certificate before submitting a bid.</p>}
+        {isSmallValue && <p className="text-sm text-text-secondary">Check the RFQ evidence deadline. Confirm the PhilGEPS Organization ID or current Platinum registration with BAC.</p>}
         {!isSmallValue && !demo && <label className="block font-medium">Signed bid document (optional supporting file)<input type="file" accept=".pdf,.png,.jpg,.jpeg" onChange={(event) => setSignedBidDocument(event.target.files?.[0] ?? null)} className="mt-1 block w-full text-xs" /></label>}
         {acceptsOwnershipDeclaration && <label className="block font-medium">Beneficial ownership declaration for applicable entities
           <input type="file" accept=".pdf,.png,.jpg,.jpeg" onChange={(event) => setOwnershipDeclaration(event.target.files?.[0] ?? null)} className="mt-1 block w-full text-xs" />
@@ -238,7 +241,7 @@ function BidModal({ rfq, profile, onClose, onSubmitted }) {
       </div>
       {demo && <fieldset className="mt-4 space-y-3 rounded border border-border-muted p-3">
         <legend className="px-1 text-sm font-semibold text-navy">Two sealed envelopes</legend>
-        {!platinumReady && <p role="status" className="text-sm text-warning">Ask the BAC to record your current PhilGEPS Platinum certificate before submitting a demo bid.</p>}
+
         <p className="text-xs text-text-secondary">Upload one PDF per envelope, up to {MAX_UPLOAD_MB} MB each. Use fictional documents for the capstone demo.</p>
         <label className="block text-sm font-medium">Envelope 1 · Technical and eligibility documents
           <span className="mt-1 block text-xs font-normal text-text-secondary">Include the documents in the solicitation checklist, such as the Platinum certificate, technical offer and bid security where required.</span>
@@ -279,7 +282,7 @@ function BidModal({ rfq, profile, onClose, onSubmitted }) {
           type="button"
           disabled={saving || !price || Number(price) <= 0 || overAbc ||
             (isSmallValue && (!technicalOffer || (rfq.svpEligibilityDueStage === 'offer' && !eligibilityEvidence))) ||
-            (demo && (!platinumReady || !technicalEnvelope || !financialEnvelope))}
+            (requiresPlatinum && !platinumReady) || (demo && (!technicalEnvelope || !financialEnvelope))}
           onClick={requestCode}
           className="flex h-11 w-full items-center justify-center gap-2 rounded-md bg-accent px-4 text-[12px] font-medium text-accent-fg disabled:opacity-60 sm:w-auto"
         >

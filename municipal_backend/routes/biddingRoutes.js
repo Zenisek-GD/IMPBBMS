@@ -1,3 +1,4 @@
+import { listEvidence, saveEvidence, reviewEvidence } from "../controllers/procurementEvidenceController.js";
 import express from "express";
 import { getEvaluationPlan, saveEvaluationPlan, approveEvaluationPlan, declareEvaluatorConflict, returnEvaluationForCorrection, getEvaluationAdministration, requestCriteriaAmendment, approveCriteriaAmendment } from "../controllers/evaluationWorkflowController.js";
 import { updateRfqSchedule, updateSvpTerms } from "../controllers/biddingController.js";
@@ -54,6 +55,9 @@ router.patch("/rfqs/:id/information", requirePermission("bidding.publish"), upda
 router.get("/rfqs/:id/twg", requireAnyPermission("bidding.view", "bidding.evaluate", "bidding.technicalInput", "bidding.chairEvaluation", "audit.viewAll"), listTwg);
 router.post("/rfqs/:id/twg/declaration", requirePermission("bidding.technicalInput"), declareTwgConflict);
 router.post("/bids/:bidId/twg", requirePermission("bidding.technicalInput"), saveTwg);
+router.get("/rfqs/:id/evidence", requireAnyPermission("bidding.publish", "bidding.verifyPosting", "audit.viewAll"), listEvidence);
+router.post("/rfqs/:id/evidence", requirePermission("bidding.publish"), saveEvidence);
+router.post("/rfqs/:id/evidence/:recordId/review", requirePermission("bidding.verifyPosting"), reviewEvidence);
 router.post("/rfqs/:id/publish", requirePermission("bidding.publish"), publishRfq);
 router.post("/rfqs/:id/close", requirePermission("bidding.publish"), closeRfq);
 // The controller requires an explicit HoPE decision once quotations exist or

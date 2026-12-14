@@ -263,6 +263,7 @@ export const MarketScopingObservation = sequelize.define(
     marketScopingMethodId: { type: DataTypes.INTEGER, allowNull: true },
     marketScopingSupplierId: { type: DataTypes.INTEGER, allowNull: true },
 
+    priceIndexSnapshot: DataTypes.JSON,
     sourceType: {
       type: DataTypes.ENUM(...MARKET_SCOPING_SOURCE_TYPES),
       allowNull: false,

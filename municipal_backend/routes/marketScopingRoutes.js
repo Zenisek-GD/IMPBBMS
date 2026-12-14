@@ -1,3 +1,4 @@
+import { listPrices, createPrices, reviewPrice } from "../controllers/priceIndexController.js";
 import express from "express";
 import {
   getMarketScopingSummary,
@@ -51,6 +52,9 @@ import { requirePermission, requireAnyPermission } from "../middleware/permissio
 const router = express.Router();
 
 // Static routes before parameterized /:id
+router.get("/prices", requirePermission("marketScoping.view"), listPrices);
+router.post("/prices", requirePermission("priceIndex.manage"), createPrices);
+router.post("/prices/:priceId/review", requirePermission("priceIndex.verify"), reviewPrice);
 router.get("/summary", requirePermission("marketScoping.view"), getMarketScopingSummary);
 router.get("/policy", requirePermission("marketScoping.view"), getMarketScopingPolicyConfig);
 router.post("/calculate-preview", requirePermission("marketScoping.view"), previewPriceCalculation);

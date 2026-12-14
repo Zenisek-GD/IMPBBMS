@@ -175,6 +175,7 @@ export const generateDocument = async (req, res) => {
     entityId,
     manualValues,
     currentUser: req.currentUser,
+    permissions: req.permissions,
     documentNo,
   });
   if (resolved.error) return res.status(400).json({ message: resolved.error });

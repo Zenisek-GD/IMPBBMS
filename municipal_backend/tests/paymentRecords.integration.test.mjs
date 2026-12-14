@@ -1,3 +1,4 @@
+import { documentedVoucher } from "./validationFixtures.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
@@ -36,6 +37,7 @@ test("invoice corrections and payments preserve ownership, state, amounts and at
   const supplier = await makeActor("supplier", "supplier");
   const unrelated = await makeActor("unrelated", "supplier");
   const accountant = await makeActor("accountant", "municipalAccountant");
+  const mayor = await makeActor("mayor","hope");
   const treasurer = await makeActor("treasurer", "municipalTreasurer");
   const vendor = await m.Vendor.create({ businessName: "Invoice supplier", userId: supplier.id,
     registrationStatus: "verified", isVatRegistered: true, taxClassification: "goods" });
@@ -167,6 +169,8 @@ test("invoice corrections and payments preserve ownership, state, amounts and at
     await certify(invoice);
     const payment = await m.Payment.findOne({ where: { invoiceId: invoice.id } });
     await assert.rejects(release(payment, accountant), (error) => error.status === 403);
+    await assert.rejects(release(payment), /voucher approval/);
+    await call(api.approveVoucher, mayor,{ paymentId: payment.id },documentedVoucher);
     const results = await Promise.allSettled([release(payment), release(payment)]);
     assert.equal(results.filter((result) => result.status === "fulfilled").length, 1);
     assert.equal((await invoice.reload()).status, "paid");
@@ -193,6 +197,7 @@ test("invoice corrections and payments preserve ownership, state, amounts and at
     const { invoice, contract } = await makeClaim({ status: "submitted" });
     await certify(invoice);
     const payment = await m.Payment.findOne({ where: { invoiceId: invoice.id } });
+    await call(api.approveVoucher,mayor,{ paymentId: payment.id },documentedVoucher);
     await rejectAudit(() => release(payment));
     assert.equal((await payment.reload()).status, "prepared");
     assert.equal(payment.releasedAt, null);

@@ -36,6 +36,10 @@ export const PR_STATES = [
 export const PrHeader = sequelize.define(
   "PrHeader",
   {
+    plannedDate: DataTypes.DATEONLY,
+    reviewPacket: DataTypes.JSON,
+    directPurchase: DataTypes.JSON,
+    routing: DataTypes.STRING(20),
     prNumber: { type: DataTypes.STRING, allowNull: false, unique: true },
     purpose: { type: DataTypes.TEXT, allowNull: true },
     dateRequired: { type: DataTypes.DATEONLY, allowNull: true },
@@ -132,6 +136,7 @@ export const ASSET_CLASS_LABELS = {
 
 export const PrLineItem = sequelize.define("PrLineItem", {
   description: { type: DataTypes.STRING, allowNull: false },
+  brandException: DataTypes.JSON,
   technicalSpecifications: { type: DataTypes.TEXT, allowNull: true },
   unit: { type: DataTypes.STRING, allowNull: true },
   quantity: { type: DataTypes.DECIMAL(12, 2), allowNull: true },

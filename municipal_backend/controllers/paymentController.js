@@ -1,9 +1,11 @@
+import { PrHeader } from "../models/prModel.js";
+import { claimDeductions } from "./directPurchaseController.js";
 const workflowConflict = () => Object.assign(new Error("This financial record changed. Reload it before trying again."), { code: "WORKFLOW_CONFLICT" });
 import { Op } from "sequelize";
 import { archivedHistoricalIds, assertOperationalContract } from "../services/historicalAwards.js";
 import { Award, Rfq } from "../models/biddingModel.js";
 import { fundingIncludes, fundingYearCondition, fundingYearOf, procurementProvenanceOf } from "../services/fundingYear.js";
-import { money, paymentGross, difference } from "../services/financialCalculations.js";
+import { fiscalYearFilter, money, paymentGross, difference } from "../services/financialCalculations.js";
 import { Invoice, Payment } from "../models/paymentModel.js";
 import { Contract, Delivery } from "../models/contractModel.js";
 import { Vendor } from "../models/vendorModel.js";
@@ -43,17 +45,18 @@ const serialize = (invoice) => {
   return {
     id: invoice.id,
     invoiceNo: invoice.invoiceNo,
-    fiscalYear: fundingYearOf(invoice.contract?.award?.rfq),
+    directPrId:invoice.directPrId, directClaim:invoice.directClaim,
+    fiscalYear: invoice.directFiscalYear ?? fundingYearOf(invoice.contract?.award?.rfq),
     supplierInvoiceRef: invoice.supplierInvoiceRef,
     amount: Number(invoice.amount),
     submittedAt: invoice.submittedAt,
     status: invoice.status,
     remarks: invoice.remarks,
-    contractNo: invoice.contract?.contractNo ?? null,
+    contractNo: invoice.contract?.contractNo ?? invoice.directClaim?.prNumber ?? null,
     contractId: invoice.contractId,
     deliveryId: invoice.deliveryId,
     contractAmount: invoice.contract ? Number(invoice.contract.amount) : null,
-    vendorName: invoice.vendor?.businessName ?? (sourceAward?.supplierMismatch ? null : sourceAward?.recommendedSupplier) ?? null,
+    vendorName: invoice.directClaim?.payee ?? invoice.vendor?.businessName ?? (sourceAward?.supplierMismatch ? null : sourceAward?.recommendedSupplier) ?? null,
     supplierMismatch: sourceAward?.supplierMismatch ?? false,
     historicalDemonstration: Boolean(provenance?.demonstrationCompletion),
     payment: invoice.payment
@@ -72,6 +75,7 @@ const serialize = (invoice) => {
           deductionBreakdown: invoice.payment.deductionBreakdown,
           amount: Number(invoice.payment.amount),
           status: invoice.payment.status,
+          voucherApprovedAt: invoice.payment.voucherApproval?.at ?? null,
           preparedAt: invoice.payment.preparedAt,
           releasedAt: invoice.payment.releasedAt,
           preparedByName: invoice.payment.preparedBy?.name ?? null,
@@ -83,9 +87,10 @@ const serialize = (invoice) => {
 
 export const listInvoices = async (req, res) => {
   const { status, search } = req.query;
-  const where = { contractId: { [Op.notIn]: await archivedHistoricalIds("contractId") } };
   const fundingScope = fundingYearCondition(req.query.fiscalYear, "contract.award.rfq");
-  if (fundingScope) where[Op.and] = [fundingScope];
+  const ordinary={contractId:{[Op.notIn]:await archivedHistoricalIds("contractId"),[Op.ne]:null},...(fundingScope || {})};
+  const direct={directPrId:{[Op.ne]:null},...(fundingScope?{directFiscalYear:fiscalYearFilter(req.query.fiscalYear)}:{})};
+  const where={ [Op.and]:[{[Op.or]:req.permissions.has("payment.view")?[ordinary,direct]:[ordinary]}] };
   if (status) where.status = status;
   const searched = searchCondition(search, [
     "invoiceNo",
@@ -283,7 +288,7 @@ export const resubmitInvoice = async (req, res) => {
       status: "submitted", submittedAt: new Date(), remarks: null }, { transaction });
     await audit(actorAudit(req, { actionType: "invoice.resubmitted", entityRef: "invoice", entityId: invoice.id,
       summary: `${invoice.invoiceNo} corrected and resubmitted.`, beforeState, afterState: invoice.get({ plain: true }) }));
-    await resolveSupplyStageEmails(invoice.deliveryId, { transaction });
+    if(invoice.deliveryId) await resolveSupplyStageEmails(invoice.deliveryId, { transaction });
     return invoice;
   });
   await notifyByPermission("payment.certify", { type: NOTIFICATION_EVENTS.PAYMENT_STATUS,
@@ -297,7 +302,9 @@ export const certifyInvoice = async (req, res) => {
   const { decision, remarks } = req.body;
   const invoice = await Invoice.findByPk(req.params.id, invoiceIncludes);
   if (!invoice) return res.status(404).json({ message: "Invoice not found." });
-  await assertOperationalContract(invoice.contractId);
+  if(!invoice.directPrId) await assertOperationalContract(invoice.contractId);
+  else if([invoice.directClaim?.claimant?.by,invoice.directClaim?.authorization?.by].includes(req.currentUser.id))
+    throw workflowError("A separate accounting officer must review this claim.",403);
   if (invoice.status !== "submitted") {
     return res.status(409).json({ message: `Cannot certify an invoice in "${invoice.status}".` });
   }
@@ -310,15 +317,20 @@ export const certifyInvoice = async (req, res) => {
 
   if (decision === "return") {
     await withAuditTransaction(async (transaction, audit) => {
-      await invoice.contract.reload({ transaction, lock: transaction.LOCK.UPDATE });
+      if(!invoice.directPrId) await invoice.contract.reload({ transaction, lock: transaction.LOCK.UPDATE });
+      if(invoice.directPrId) {
+        const pr=await PrHeader.findByPk(invoice.directPrId,{transaction,lock:transaction.LOCK.UPDATE});
+        if(pr.directPurchase?.invoiceId!==invoice.id) throw workflowConflict();
+        await pr.update({directPurchase:{...pr.directPurchase,stage:"authorized",returnReason:remarks.trim()}},{transaction});
+      }
       await invoice.reload({ transaction, lock: transaction.LOCK.UPDATE });
       if (invoice.status !== "submitted") throw workflowConflict();
       const beforeState = recordSnapshot(invoice);
       await invoice.update({ status: "returned", remarks: remarks.trim() }, { transaction });
       await audit(actorAudit(req, { actionType: "invoice.returned", entityRef: "invoice", entityId: invoice.id, summary: `${invoice.invoiceNo} returned for correction.`, beforeState, afterState: invoice.get({ plain: true }) }));
-      await resolveSupplyStageEmails(invoice.deliveryId, { transaction });
+      if(invoice.deliveryId) await resolveSupplyStageEmails(invoice.deliveryId, { transaction });
     });
-    await notifyUsers([invoice.vendor?.userId], {
+    await notifyUsers([invoice.directClaim?.claimant?.by ?? invoice.vendor?.userId], {
       type: NOTIFICATION_EVENTS.PAYMENT_STATUS,
       title: `Invoice returned — ${invoice.invoiceNo}`,
       body: remarks.trim(),
@@ -335,7 +347,7 @@ export const certifyInvoice = async (req, res) => {
   // The voucher is computed here, at certification, because certification is
   // the act of saying what is properly payable. The Treasurer later releases
   // the net — they do not recompute it, and cannot change it.
-  let deductions = computeDeductions({
+  let deductions = invoice.directPrId?claimDeductions(invoice,req.body):computeDeductions({
     grossAmount: Number(invoice.amount),
     vendor: invoice.vendor,
     contract: invoice.contract,
@@ -343,11 +355,11 @@ export const certifyInvoice = async (req, res) => {
 
   await withSequenceRetry(() =>
     withAuditTransaction(async (transaction, audit) => {
-      await invoice.contract.reload({ transaction, lock: transaction.LOCK.UPDATE });
+      if(!invoice.directPrId) await invoice.contract.reload({ transaction, lock: transaction.LOCK.UPDATE });
       await invoice.reload({ transaction, lock: transaction.LOCK.UPDATE });
       if (invoice.status !== "submitted") throw workflowConflict();
       if (await Payment.findOne({ where: { invoiceId: invoice.id, status: { [Op.ne]: "cancelled" } }, transaction })) throw workflowConflict();
-      deductions = computeDeductions({ grossAmount: Number(invoice.amount), vendor: invoice.vendor, contract: invoice.contract });
+      deductions = invoice.directPrId?claimDeductions(invoice,req.body):computeDeductions({ grossAmount: Number(invoice.amount), vendor: invoice.vendor, contract: invoice.contract });
       const beforeState = recordSnapshot(invoice);
       await invoice.update({ status: "certified", remarks: remarks?.trim() ?? null }, { transaction });
       const voucher = await Payment.create(
@@ -371,14 +383,18 @@ export const certifyInvoice = async (req, res) => {
       );
       await audit(actorAudit(req, { actionType: AUDIT_ACTIONS.INVOICE_CERTIFIED, entityRef: "invoice", entityId: invoice.id, summary: `${invoice.invoiceNo} certified.`, beforeState, afterState: invoice.get({ plain: true }) }));
       await audit(actorAudit(req, { actionType: "payment.prepared", entityRef: "payment", entityId: voucher.id, summary: `${voucher.disbursementNo} prepared for ${invoice.invoiceNo}.`, afterState: voucher.get({ plain: true }) }));
-      await resolveSupplyStageEmails(invoice.deliveryId, { transaction });
+      if(invoice.deliveryId) await resolveSupplyStageEmails(invoice.deliveryId, { transaction });
     })
   );
 
-  await notifyUsers([invoice.vendor?.userId], {
+  await notifyByPermission("payment.approveVoucher", {
+    type: NOTIFICATION_EVENTS.PAYMENT_STATUS, title: "Disbursement voucher awaiting approval",
+    body: invoice.invoiceNo, link: "/invoices", refEntity: "invoice", refId: invoice.id,
+  });
+  await notifyUsers([invoice.directClaim?.claimant?.by ?? invoice.vendor?.userId], {
     type: NOTIFICATION_EVENTS.PAYMENT_STATUS,
     title: `Invoice certified — ${invoice.invoiceNo}`,
-    body: "Your invoice was certified and a disbursement voucher prepared. Awaiting Treasury release.",
+    body: "Your invoice was certified and a disbursement voucher prepared. Awaiting voucher review before Treasury release.",
     link: "/invoices",
     refEntity: "invoice",
     refId: invoice.id,
@@ -391,6 +407,47 @@ export const certifyInvoice = async (req, res) => {
 // The Treasurer releases the funds against a certified voucher. Preparation and
 // release are separate accountable acts held by separate officers, so whoever
 // prepared the voucher may not also release it.
+export function voucherRecord(payment, actorId, body) {
+  if (payment.status !== "prepared" || payment.voucherApproval) throw workflowConflict();
+  if (payment.preparedById === actorId) throw workflowError("The preparer cannot approve the voucher.", 403);
+  const exception = body.basis === "recurring";
+  if (!exception && body.basis !== "approved") throw workflowError("Choose an approval basis.", 400);
+  const result = { basis: body.basis, by: actorId, at: new Date(), gross: paymentGross(payment), net: money(payment.amount) };
+  for (const key of ["departmentCertification", "appropriation", "obligation", "funds", "authority", ...(exception ? ["exceptionReason"] : [])]) {
+    if (typeof body[key] !== "string" || !body[key].trim() || body[key].length > 255)
+      throw workflowError(`Supply a valid voucher reference for ${key}.`, 400);
+    result[key] = body[key].trim();
+  }
+  return result;
+}
+
+export const approveVoucher = async (req, res) => {
+  const payment = await withAuditTransaction(async (transaction, audit) => {
+    const row = await Payment.findByPk(req.params.paymentId, { transaction, lock: transaction.LOCK.UPDATE });
+    if (!row) throw workflowError("Voucher not found.", 404);
+    const approval = voucherRecord(row, req.currentUser.id, req.body);
+    await row.update({ voucherApproval: approval }, { transaction });
+    const invoice = await Invoice.findByPk(row.invoiceId, {transaction});
+    if (!invoice || invoice.status !== "certified") throw workflowConflict();
+    if(invoice.deliveryId) await resolveSupplyStageEmails(invoice.deliveryId, {transaction});
+    await audit(actorAudit(req, { actionType: "payment.voucherApproved", entityRef: "payment", entityId: row.id,
+      summary: `${row.disbursementNo} ? ${approval.basis} ? PHP ${approval.gross}`, afterState: approval }));
+    return row;
+  });
+  await notifyByPermission("payment.release", { type: NOTIFICATION_EVENTS.PAYMENT_STATUS,
+    title: "Voucher ready for Treasury review", body: payment.disbursementNo, link: "/invoices",
+    refEntity: "invoice", refId: payment.invoiceId });
+  res.json({ approvedAt: payment.voucherApproval.at });
+};
+
+export function assertVoucherRelease(payment, actorId) {
+  const record = payment.voucherApproval;
+  if (!record?.by || !record.at || record.gross !== paymentGross(payment) || record.net !== money(payment.amount))
+    throw workflowError("Obtain documented voucher approval or a reviewed Section 344 exception before release.", 409);
+  if (new Set([record.by, payment.preparedById, actorId]).size !== 3)
+    throw workflowError("Preparation, approval and release must be performed by separate officers.", 403);
+}
+
 export const releasePayment = async (req, res) => {
   const { method, reference } = req.body;
   const payment = await Payment.findByPk(req.params.paymentId, {
@@ -406,7 +463,7 @@ export const releasePayment = async (req, res) => {
     ],
   });
   if (!payment) return res.status(404).json({ message: "Disbursement not found." });
-  await assertOperationalContract(payment.invoice?.contractId);
+  if(!payment.invoice?.directPrId) await assertOperationalContract(payment.invoice?.contractId);
   if (payment.status !== "prepared") {
     return res.status(409).json({ message: `Cannot release a disbursement in "${payment.status}".` });
   }
@@ -452,6 +509,7 @@ export const releasePayment = async (req, res) => {
     if (!currentInvoice || currentInvoice.status !== "certified") throw workflowConflict();
     await payment.reload({ transaction, lock: transaction.LOCK.UPDATE });
     if (payment.status !== "prepared" || payment.preparedById === req.currentUser.id) throw workflowConflict();
+    assertVoucherRelease(payment, req.currentUser.id);
     const beforeState = recordSnapshot(payment);
     if (contract) {
       await contract.reload({ transaction, lock: transaction.LOCK.UPDATE });
@@ -473,8 +531,14 @@ export const releasePayment = async (req, res) => {
       },
       { transaction }
     );
+    if(currentInvoice.directPrId){
+      const pr=await PrHeader.findByPk(currentInvoice.directPrId,{transaction,lock:transaction.LOCK.UPDATE});
+      if(pr.directPurchase?.invoiceId!==currentInvoice.id || pr.directPurchase.stage!=="submitted" ||
+        pr.directPurchase.claimant.by===req.currentUser.id) throw workflowConflict();
+      await pr.update({directPurchase:{...pr.directPurchase,stage:"paid",voucher:payment.disbursementNo}},{transaction});
+    }
     await Invoice.update({ status: "paid" }, { where: { id: payment.invoiceId }, transaction });
-    await resolveSupplyStageEmails(currentInvoice.deliveryId, { transaction });
+    if(currentInvoice.deliveryId) await resolveSupplyStageEmails(currentInvoice.deliveryId, { transaction });
 
     if (contract) {
       await contract.update(
@@ -521,13 +585,13 @@ export const releasePayment = async (req, res) => {
 
 
 
-  await notifyUsers([payment.invoice?.vendor?.userId], {
+  await notifyUsers([payment.invoice?.directClaim?.claimant?.by ?? payment.invoice?.vendor?.userId], {
     type: NOTIFICATION_EVENTS.PAYMENT_STATUS,
     title: `Payment released — ${payment.disbursementNo}`,
     body:
       `Net ₱${Number(payment.amount).toLocaleString()} released against gross ` +
       `₱${Number(payment.grossAmount).toLocaleString()} for ${payment.invoice?.invoiceNo}. ` +
-      (closes
+      (payment.invoice.directPrId ? "Direct Acquisition claim paid." : closes
         ? `${contract.contractNo} is now fully paid and closed.`
         : `₱${outstanding.toLocaleString()} remains outstanding on ${contract?.contractNo ?? "the contract"}.`),
     link: "/invoices",

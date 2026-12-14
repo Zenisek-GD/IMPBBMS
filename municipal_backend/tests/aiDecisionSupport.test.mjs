@@ -1247,7 +1247,7 @@ test("RRF hybrid retrieval attaches rrfScore/lexRank/vecRank and dynamic policy 
   });
   assert.equal(dynamic.length, 2);
   assert.match(dynamic[0].content, /400,000/);
-  assert.match(dynamic[1].content, /mandatoryAboveThreshold/);
+  assert.match(dynamic[1].content, /verified or completed checklist/);
 
   const chunks = [
     {
@@ -1697,6 +1697,7 @@ test("DE-01: get_rfq_compliance_status enforces RBAC and strictly never exposes 
       },
     },
     getLguProfile: async () => ({ lguType: "municipality", incomeClass: "2nd", applicableLimits: [] }),
+    ProcurementEvidence: { findAll: async () => [] },
     ObserverInvitation: { findAll: async () => [] },
     TwgDeclaration: { count: async () => 2 },
     TwgAssessment: { findAll: async () => [{ id: 1, bidId: 1, status: "submitted", excludedForConflict: false, noConflictDeclared: true }] },
@@ -1735,6 +1736,7 @@ test("DE-01: get_rfq_compliance_status enforces RBAC and strictly never exposes 
   assert.ok(codes.includes("EPA_AWARD_HOLD"));
   assert.ok(codes.includes("ACTIVE_PROTEST_HOLD"));
   mockRfq.philgepsPostedAt = "2026-08-03T00:00:00Z";
+  mockDeps.ProcurementEvidence = {findAll: async()=>[{channel:"philgeps",status:"verified",eventAt:mockRfq.philgepsPostedAt}]};
   mockRfq.prebidAt = "2026-08-09T00:00:00Z";
   const scheduled = await executeAiTool(
     "get_rfq_compliance_status",

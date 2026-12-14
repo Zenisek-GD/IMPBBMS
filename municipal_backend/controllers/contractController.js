@@ -1,3 +1,4 @@
+import {checkReceipt, orderPacket,canReadPacket} from "../services/procurementPacket.js";
 import { fundingIncludes, fundingYearCondition, fundingYearOf, procurementProvenanceOf } from "../services/fundingYear.js";
 import { Op } from "sequelize";
 import { sequelize } from "../models/db.js";
@@ -607,6 +608,16 @@ export const reportDelivery = async (req, res) => {
 
 export const inspectDelivery = async (req, res) => {
   const { result, remarks, acceptedQuantityNote, acceptedValue } = req.body;
+  let stockReceipt = null;
+  if (result === "accepted" && req.body.stockReference) {
+    const { stockReference, stockUnit, stockQuantity } = req.body;
+    if (typeof stockReference !== "string" || !stockReference.trim() || stockReference.length > 120 ||
+        typeof stockUnit !== "string" || !stockUnit.trim() || stockUnit.length > 64 ||
+        !/^\d{1,12}(\.\d{1,3})?$/.test(String(stockQuantity)) || Number(stockQuantity) <= 0)
+      throw workflowError("Supply a stock card reference, unit and positive received quantity.",400);
+    stockReceipt = { reference:stockReference.trim(), unit:stockUnit.trim(), quantity:String(stockQuantity),
+      receivedById:req.currentUser.id, receivedAt:new Date() };
+  }
   const delivery = await Delivery.findByPk(req.params.deliveryId, {
     include: [{ model: Contract, as: "contract", include: [{ model: Vendor, as: "vendor" }] }],
   });
@@ -669,6 +680,11 @@ export const inspectDelivery = async (req, res) => {
         throw workflowError("The accepted value exceeds the unbilled contract balance.", 409);
       }
     }
+    if(result==="accepted"){
+      const goods=fulfillmentTypeOf(delivery,contract.category)==="goods";
+      const handover=await checkReceipt(req,delivery,goods,req.body,transaction);
+      if(handover) stockReceipt={...stockReceipt,handover};
+    }
     const previousStatus = delivery.status;
     await delivery.update(
       {
@@ -676,6 +692,7 @@ export const inspectDelivery = async (req, res) => {
         inspectedById: req.currentUser.id,
         inspectedAt: new Date(),
         remarks: remarks?.trim() ?? null,
+        stockReceipt: fulfillmentTypeOf(delivery, contract.category) === "goods" || stockReceipt?.handover ? stockReceipt : null,
         acceptedQuantityNote: fulfillmentTypeOf(delivery, contract.category) === "services" ? null : acceptedQuantityNote ?? null,
         acceptedValue: result === "accepted" ? certifiedValue : null,
       },
@@ -686,7 +703,7 @@ export const inspectDelivery = async (req, res) => {
       actionType: result === "accepted" ? "delivery.accepted" : "delivery.rejected",
       entityRef: "delivery", entityId: delivery.id, summary: `Supply Office inspection recorded as ${result}.`,
       beforeState: { status: previousStatus },
-      afterState: { status: delivery.status, remarks: delivery.remarks, acceptedValue: delivery.acceptedValue },
+      afterState: { status: delivery.status, stockReceipt:delivery.stockReceipt, remarks: delivery.remarks, acceptedValue: delivery.acceptedValue },
     }));
   });
 
@@ -763,6 +780,8 @@ export const getDeliveryTracking = async (req, res) => {
     fulfillmentType: fulfillmentTypeOf(delivery, delivery.contract.category),
     isPartial: delivery.isPartial, deliveredAt: delivery.deliveredAt,
     description: delivery.description, remarks: delivery.remarks,
+    handover: !supplier && await canReadPacket(req) ? await orderPacket(delivery.contractId) : undefined,
+    stockReceipt: supplier ? undefined : delivery.stockReceipt,
     acceptedQuantityNote: delivery.acceptedQuantityNote, acceptedValue: delivery.acceptedValue,
     contractId: delivery.contractId, contractNo: delivery.contract.contractNo,
     invoiceId: invoice?.id ?? null, fiscalYear: supplyFiscalYear(delivery),

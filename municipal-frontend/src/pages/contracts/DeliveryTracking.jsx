@@ -1,3 +1,4 @@
+import OrderPacket from './OrderPacket'
 import { useEffect, useState } from 'react'
 import { ArrowLeft, ClipboardList, FileText, Truck } from 'lucide-react'
 import { Link, useNavigate } from 'react-router-dom'
@@ -118,6 +119,7 @@ export default function DeliveryTracking({ id, canInspect, onInspect, revision, 
             </dl>
             {stage.missingStart && <p className="mt-3 text-sm text-warning">No reliable start time is recorded for this stage. An overdue status cannot be calculated.</p>}
             {record.description && <p className="mt-3 text-sm whitespace-pre-wrap text-text-secondary">{record.description}</p>}
+            {record.stockReceipt?.reference && <p className="mt-2 text-sm text-text-secondary">Stock card {record.stockReceipt.reference} ? {record.stockReceipt.quantity} {record.stockReceipt.unit}</p>}
             {record.acceptedQuantityNote && <p className="mt-2 text-sm text-text-secondary">Accepted quantities: {record.acceptedQuantityNote}</p>}
             {record.remarks && <p className="mt-2 text-sm text-text-secondary">Inspection remarks: {record.remarks}</p>}
             {record.alertStates?.length > 0 && <p className="mt-3 text-xs text-text-secondary">Overdue email records: {record.alertStates.map(({ state, count }) => `${count} ${state}`).join(' · ')}</p>}
@@ -139,6 +141,7 @@ export default function DeliveryTracking({ id, canInspect, onInspect, revision, 
               ))}
             </ol>
           </Card>
+          {record.handover && <OrderPacket delivery={record} packet={record.handover} />}
           {record.canReadDocuments && <DeliveryDocuments key={record.id} record={record} />}
         </>
       )}

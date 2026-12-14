@@ -172,7 +172,7 @@ const resolveSvpCeiling = (lgu = {}) => {
   try {
     return svpCeilingFor({
       lguType: lgu.lguType ?? "municipality",
-      incomeClass: lgu.incomeClass ?? "2nd",
+      incomeClass: lgu.incomeClass ?? "1st",
       applicableLimits: lgu.applicableLimits ?? [],
     });
   } catch {
@@ -195,7 +195,7 @@ export const resolveLguThresholds = (lgu = {}) => {
 
   return {
     lguType: lgu.lguType ?? "municipality",
-    incomeClass: lgu.incomeClass ?? "2nd",
+    incomeClass: lgu.incomeClass ?? "1st",
     svpCeiling,
     directAcquisitionCeiling,
     postingExemptionCeiling,

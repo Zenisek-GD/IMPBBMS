@@ -356,7 +356,7 @@ export const rankPolicyChunks = (
 export const buildDynamicPolicyContextChunks = ({ lgu = null, marketScopingPolicy = null } = {}) => {
   const safeLgu = lgu && typeof lgu === "object" ? lgu : {};
   const lguType = safeLgu.lguType ?? "municipality";
-  const incomeClass = safeLgu.incomeClass ?? "2nd";
+  const incomeClass = safeLgu.incomeClass ?? "1st";
   const svpCeiling = svpCeilingFor({ lguType, incomeClass, applicableLimits: safeLgu.applicableLimits });
   const chunks = [
     {
@@ -365,22 +365,18 @@ export const buildDynamicPolicyContextChunks = ({ lgu = null, marketScopingPolic
       sectionRef: "IRR Sec. 34.2 / Sec. 32.1 / Sec. 51.1",
       title: `Active LGU Procurement Thresholds (${incomeClass} Class ${lguType})`,
       topicTags: ["svp", "ceiling", "threshold", "direct acquisition", "pre-bid", "lgu", "mode"],
-      content: `This municipality is configured as a ${incomeClass} class ${lguType}. Active statutory thresholds: Direct Acquisition ceiling is ₱${DIRECT_ACQUISITION_CEILING.toLocaleString("en-PH")} (IRR Sec. 32.1); Small Value Procurement (SVP) ceiling is ₱${svpCeiling.toLocaleString("en-PH")} (IRR Sec. 34.2); Mandatory Pre-Bid Conference floor for competitive selection is ₱${MANDATORY_PREBID_CONFERENCE_FLOOR.toLocaleString("en-PH")} (IRR Sec. 51.1).`,
+      content: `This municipality is configured as a ${incomeClass} class ${lguType}. Active statutory thresholds: Direct Acquisition ceiling is ₱${DIRECT_ACQUISITION_CEILING.toLocaleString("en-PH")} (IRR Sec. 32.1), for non-CSE, unavailable CSE or qualifying general services from reputable sources, never infrastructure or consulting. SVP requires three distinct qualifying invitations, one quotation permits evaluation, and posting above PHP 200,000 requires external evidence (Sec. 34.3). Small Value Procurement (SVP) ceiling is ₱${svpCeiling.toLocaleString("en-PH")} (IRR Sec. 34.2); Mandatory Pre-Bid Conference floor for competitive selection is ₱${MANDATORY_PREBID_CONFERENCE_FLOOR.toLocaleString("en-PH")} (IRR Sec. 51.1).`,
       sourceReference: "ProcureNance Active LGU Profile",
     },
   ];
   if (marketScopingPolicy && typeof marketScopingPolicy === "object") {
-    const mode = marketScopingPolicy.gateMode ?? "advisory";
-    const threshold = Number(
-      marketScopingPolicy.mandatoryThresholdAbc ?? marketScopingPolicy.mandatoryThreshold ?? 200_000
-    );
     chunks.push({
       chunkKey: "dynamic.marketScoping.gate",
       law: "RA 12009 Sec. 10 / GPPB Res. No. 03-2025",
       sectionRef: "IRR Sec. 10.4 (LGU Gate Policy)",
       title: "Active Municipal Market Scoping Gate Policy",
       topicTags: ["market scoping", "gate", "ppmp", "app", "threshold", "canvass", "rfi", "abc"],
-      content: `Current municipal Market Scoping enforcement mode is "${mode}" with threshold ₱${threshold.toLocaleString("en-PH")}. Market Scoping is a preliminary planning control (IRR Sec. 10.4); there is no hardcoded 3-quotation universal block where market limitations are documented.`,
+      content: `PPMP submission requires a current verified or completed checklist even when a BAC price is used. Market Scoping is a preliminary planning control (IRR Sec. 10.4); there is no hardcoded 3-quotation universal block where market limitations are documented.`,
       sourceReference: "ProcureNance Market Scoping Policy",
     });
   }

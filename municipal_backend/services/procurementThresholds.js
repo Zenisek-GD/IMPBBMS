@@ -43,8 +43,8 @@ export const configuredLimitFor = (method, lgu = {}, category = "all") => {
 
 export const svpCeilingFor = ({ lguType, incomeClass, applicableLimits }, category = "all") => {
   const override = configuredLimitFor("smallValueProcurement", { applicableLimits }, category);
-  if (override) return override.maximumAmount == null ? Infinity : Number(override.maximumAmount);
-  if (lguType === "barangay") return BARANGAY_SVP_CEILING;
+  const configured = Number(override?.maximumAmount ?? Infinity);
+  if (lguType === "barangay") return Math.min(configured, BARANGAY_SVP_CEILING);
 
   const row = SVP_CEILING_BY_LGU[lguType];
   if (!row) throw new Error(`Unknown LGU type: ${lguType}`);
@@ -52,57 +52,57 @@ export const svpCeilingFor = ({ lguType, incomeClass, applicableLimits }, catego
   const ceiling = row[incomeClass];
   if (ceiling === undefined) throw new Error(`Unknown LGU income class: ${incomeClass}`);
 
-  return ceiling;
+  return Math.min(ceiling, configured);
 };
 
-// Competitive Bidding is the default mode and has no ceiling — it is always
-// available. Alternative modes are what carry limits, so the suggestion below
-// only ever narrows *downward* from Competitive Bidding.
-export const suggestProcurementMode = (abc, lgu, category = "all") => {
-  const svpCeiling = svpCeilingFor(lgu, category);
-  const directRule = configuredLimitFor("directAcquisition", lgu, category);
-  const directCeiling = directRule ? (directRule.maximumAmount == null ? Infinity : Number(directRule.maximumAmount)) : DIRECT_ACQUISITION_CEILING;
-
-  if (abc >= Number(directRule?.minimumAmount ?? 0) && abc <= directCeiling) {
-    return {
-      suggested: "directAcquisition",
-      alternatives: ["smallValueProcurement", "competitiveBidding"],
-      rationale: `ABC is within the configured Direct Acquisition ceiling of ₱${directCeiling.toLocaleString()}.`,
-      requiresPosting: false,
-      citation: directRule?.policyReference ?? "IRR Sec. 32.1",
-    };
+// A price ceiling is necessary but insufficient. Unknown stock status is not evidence.
+export function sourcingError(method, category, profile) {
+  if (!["directAcquisition", "smallValueProcurement"].includes(method)) return null;
+  if (category === "goods") {
+    if (profile === "available") return "CSE available from PS-DBM. Refer to PS-DBM and review the procurement plan.";
+    if (!["nonCse", "unavailable", "generalService"].includes(profile))
+      return "Record the goods classification and PS-DBM availability before using this mode (IRR 32.1, 34.1).";
+    return null;
   }
+  if (method === "directAcquisition") return "Direct Acquisition excludes infrastructure and consulting projects (IRR 32.1).";
+  return ["infrastructure", "consulting"].includes(category) ? null : "Confirm the procurement category first.";
+}
 
-  if (abc >= Number(configuredLimitFor("smallValueProcurement", lgu, category)?.minimumAmount ?? 0) && abc <= svpCeiling) {
-    return {
-      suggested: "smallValueProcurement",
-      alternatives: ["competitiveBidding"],
-      rationale: `ABC is within this LGU's ₱${svpCeiling.toLocaleString()} Small Value Procurement ceiling (IRR Sec. 34.2).`,
-      requiresPosting: abc > postingExemptionFor(lgu, category),
-      citation: "IRR Sec. 34.2",
-    };
-  }
-
+export const suggestProcurementMode = (abc, lgu, category = "all", profile) => {
+  const svp = "smallValueProcurement", direct = "directAcquisition";
+  const reasons = Object.fromEntries([direct, svp].map(key => [key,
+    sourcingError(key, category, profile) || procurementAmountError(abc, key, lgu, category)]));
+  const alternatives = reasons[svp] ? ["competitiveBidding"] : [svp, "competitiveBidding"];
+  const basis = { ineligible: reasons };
+  if (!reasons[direct]) return {
+    ...basis, suggested: direct, alternatives, requiresPosting: false, citation: "IRR Sec. 32.1?32.2",
+    rationale: "Within the Direct Acquisition ceiling. Confirm APP coverage, a reputable source and the recorded PS-DBM classification before approval.",
+  };
+  if (!reasons[svp]) return {
+    ...basis, suggested: svp, alternatives: ["competitiveBidding"],
+    rationale: `${reasons[direct]} Eligible for SVP review within the LGU ceiling of PHP ${svpCeilingFor(lgu, category).toLocaleString()}. Invite at least three qualified sources. One quotation permits evaluation only.`,
+    requiresPosting: abc > postingExemptionFor(lgu, category), citation: "IRR Sec. 34.1?34.3",
+  };
   return {
-    suggested: "competitiveBidding",
-    alternatives: [],
-    rationale: `ABC exceeds this LGU's ₱${svpCeiling.toLocaleString()} Small Value Procurement ceiling, so Competitive Bidding applies unless a documented alternative mode is justified and approved (IRR Sec. 34.2).`,
-    requiresPosting: true,
-    citation: "IRR Sec. 34.2, 50.3.1",
+    ...basis, suggested: "competitiveBidding", alternatives: [], requiresPosting: true,
+    rationale: `${reasons[svp]} Review sourcing and the complete package with BAC before selecting a mode.`,
+    citation: "IRR Sec. 32.1, 34.1?34.2, 50.3.1",
   };
 };
 
 export const requiresPrebidConference = (abc, lgu = {}, category = "all") => abc >= Number(configuredLimitFor("mandatoryPrebidConference", lgu, category)?.minimumAmount ?? MANDATORY_PREBID_CONFERENCE_FLOOR);
 export const postingExemptionFor = (lgu = {}, category = "all") => {
   const rule = configuredLimitFor("postingExemption", lgu, category);
-  return rule ? (rule.maximumAmount == null ? Infinity : Number(rule.maximumAmount)) : SVP_POSTING_EXEMPTION_CEILING;
+  return Math.min(SVP_POSTING_EXEMPTION_CEILING, Number(rule?.maximumAmount ?? Infinity));
 };
 export const procurementAmountError = (amount, method, lgu, category = "all") => {
   const rule = configuredLimitFor(method, lgu, category);
   const minimum = Number(rule?.minimumAmount ?? 0);
-  const maximum = rule ? (rule.maximumAmount == null ? Infinity : Number(rule.maximumAmount))
-    : method === "smallValueProcurement" ? svpCeilingFor(lgu, category)
-      : method === "directAcquisition" ? DIRECT_ACQUISITION_CEILING : Infinity;
+  if (method === "directAcquisition" && category !== "goods") return sourcingError(method, category);
+  const maximum = Math.min(Number(rule?.maximumAmount ?? Infinity),
+    method === "smallValueProcurement" ? svpCeilingFor(lgu, category)
+      : method === "directAcquisition" ? DIRECT_ACQUISITION_CEILING : Infinity);
+  if (Number(amount) <= 0) return "A positive ABC is required.";
   if (!Number.isFinite(Number(amount)) || Number(amount) < minimum || Number(amount) > maximum) {
     return `The procurement amount is outside the applicable limits for ${method}: minimum ${minimum.toLocaleString()}, maximum ${Number.isFinite(maximum) ? maximum.toLocaleString() : "no ceiling"}.`;
   }

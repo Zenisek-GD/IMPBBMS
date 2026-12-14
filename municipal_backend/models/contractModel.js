@@ -123,6 +123,7 @@ export const Delivery = sequelize.define("Delivery", {
     defaultValue: "reported",
   },
   // Section 7.5: what was not delivered feeds the Pending/Unbought queue.
+  stockReceipt: DataTypes.JSON,
   acceptedQuantityNote: { type: DataTypes.TEXT, allowNull: true },
   // The peso value the inspecting officer certifies was actually delivered and
   // accepted. It caps what may be invoiced against THIS delivery, so a supplier

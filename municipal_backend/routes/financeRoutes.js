@@ -4,6 +4,7 @@ import {
   submitInvoice,
   resubmitInvoice,
   certifyInvoice,
+  approveVoucher,
   releasePayment,
 } from "../controllers/paymentController.js";
 import {
@@ -46,6 +47,7 @@ router.get("/invoices", requireAnyPermission("payment.view", "delivery.submitInv
 router.post("/invoices", requirePermission("delivery.submitInvoice"), submitInvoice);
 router.post("/invoices/:id/resubmit", requirePermission("delivery.submitInvoice"), resubmitInvoice);
 router.post("/invoices/:id/certify", requirePermission("payment.certify"), certifyInvoice);
+router.post("/payments/:paymentId/approve", requirePermission("payment.approveVoucher"), approveVoucher);
 router.post("/payments/:paymentId/release", requirePermission("payment.release"), releasePayment);
 
 // ── Appropriation register ──────────────────────────────────────────────────

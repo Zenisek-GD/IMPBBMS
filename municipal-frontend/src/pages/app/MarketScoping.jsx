@@ -1,3 +1,4 @@
+import PriceIndex from './PriceIndex'
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
@@ -36,6 +37,7 @@ import Pagination from '../../components/ui/Pagination'
 import { useServerTable } from '../../components/ui/useServerTable'
 
 const GATE_LABELS = {
+  mandatory: 'Verified checklist required for submission',
   advisory: 'Advisory planning mode (no hard block)',
   mandatoryAboveThreshold: 'Verified study required above threshold ABC',
   mandatoryCompetitive: 'Verified study required for competitive bidding',
@@ -114,6 +116,7 @@ export default function MarketScoping() {
         }
       />
 
+      <PriceIndex />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <FiscalYearFilter
           value={fiscalYear}

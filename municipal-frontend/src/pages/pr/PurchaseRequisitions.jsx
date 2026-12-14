@@ -1,9 +1,11 @@
+import { IntakePanel, PeriodSelect, BrandField } from './OfficeProcurement'
 import OptionalWorkflowInput from '../../components/ui/OptionalWorkflowInput'
 import { useActionQueue } from '../../context/useActionQueue'
 import FiscalYearFilter from '../../components/ui/FiscalYearFilter'
 import BacAttendance from '../bidding/BacAttendance'
 import { useEffect, useState } from 'react'
-import { Plus, FileText, Trash2, AlertTriangle, Wallet, Gavel, Info, Eye, Check } from 'lucide-react'
+import PrPrintPreview from './PrPrintPreview'
+import { Printer, Plus, FileText, Trash2, AlertTriangle, Wallet, Gavel, Info, Eye, Check } from 'lucide-react'
 import * as prApi from '../../api/purchaseRequisitions'
 import {
   PR_STATUS_LABELS,
@@ -61,6 +63,8 @@ function PrFormModal({ existing, onClose, onSaved }) {
   const [formYear, setFormYear] = useState(String(existing?.fiscalYear ?? fiscalYear))
   const [appEntries, setAppEntries] = useState([])
   const [appEntryId, setAppEntryId] = useState(existing?.appEntryId ?? '')
+  const [plannedDate,setPlannedDate]=useState(existing?.plannedDate ?? '')
+  const calendar=appEntries.find(a=>String(a.id)===String(appEntryId))?.procurementSchedule ?? existing?.procurementSchedule
   const [purpose, setPurpose] = useState(existing?.purpose ?? '')
   const [dateRequired, setDateRequired] = useState(existing?.dateRequired ?? '')
   const [isEmergency, setIsEmergency] = useState(existing?.isEmergency ?? null)
@@ -75,10 +79,11 @@ function PrFormModal({ existing, onClose, onSaved }) {
   const [saving, setSaving] = useState(false)
   const draft = useDraftRecovery({
     key: existing ? `purchase-requisition-${existing.id}` : 'purchase-requisition-new',
-    value: { appEntryId, purpose, dateRequired, isEmergency, justification, justificationStatus, lines, formYear },
+    value: { appEntryId, plannedDate, purpose, dateRequired, isEmergency, justification, justificationStatus, lines, formYear },
     onRestore: (saved) => {
       setFormYear(String(existing?.fiscalYear ?? saved.formYear ?? appEntries.find((entry) => String(entry.id) === String(saved.appEntryId))?.fiscalYear ?? fiscalYear))
       setAppEntryId(saved.appEntryId ?? '')
+      setPlannedDate(saved.plannedDate ?? '')
       setPurpose(saved.purpose ?? '')
       setDateRequired(saved.dateRequired ?? '')
       setIsEmergency(saved.isEmergency ?? null)
@@ -155,13 +160,14 @@ function PrFormModal({ existing, onClose, onSaved }) {
     setSaving(true)
     try {
       const payload = {
-        appEntryId: Number(appEntryId),
+        appEntryId: Number(appEntryId),plannedDate:calendar?.supplyType?plannedDate:null,
         purpose,
         dateRequired,
         isEmergency,
         justification,
         justificationStatus: justificationStatus || null,
         lineItems: lines.filter((line) => line.description.trim() || line.technicalSpecifications?.trim() || line.unit || line.quantity || line.unitCost || line.hasUsefulLifeOverOneYear != null).map((line) => ({
+          brandException:line.brandException ?? null,
           description: line.description,
           technicalSpecifications: line.technicalSpecifications ?? '',
           unit: line.unit,
@@ -227,7 +233,7 @@ function PrFormModal({ existing, onClose, onSaved }) {
           {!existing && <div className="mb-3"><FiscalYearFilter value={formYear} onChange={(year) => { setFormYear(year); setAppEntryId(''); setBalance(null) }} /></div>}
           <select
             value={appEntryId}
-            onChange={(event) => setAppEntryId(event.target.value)}
+            onChange={(event) => { setAppEntryId(event.target.value); setPlannedDate('') }}
             disabled={Boolean(existing)}
             className="w-full rounded border border-border-muted px-4 py-2 text-sm text-navy disabled:bg-sidebar focus:border-navy focus:outline-none"
           >
@@ -240,6 +246,7 @@ function PrFormModal({ existing, onClose, onSaved }) {
           </select>
         </div>
 
+        {calendar?.supplyType && <PeriodSelect {...{calendar,plannedDate,setPlannedDate}} />}
         {balance && (
           <div
             className={`mt-3 flex items-start gap-2 rounded border p-3 ${
@@ -250,7 +257,13 @@ function PrFormModal({ existing, onClose, onSaved }) {
             <div className="text-xs">
               <p className="text-text-secondary" title="Annual Procurement Plan (APP) balance">
                 APP balance: <strong className="text-navy">{peso(balance.remaining)}</strong> remaining of{' '}
-                {peso(balance.abc)} ({peso(balance.committed)} already committed)
+                {peso(balance.abc)} ? Reserved {peso(balance.committed)} ({peso(balance.pending)} pending, {peso(balance.approved)} approved)
+                {balance.financial && <span className="block">
+                  Awards {peso(balance.financial.awarded)} ? Obligations {peso(balance.financial.obligated)} ? Gross paid {peso(balance.financial.grossPayments)}
+                  <br/>Bidding difference {peso(balance.financial.biddingDifference)} ? Savings under review {peso(balance.financial.underReview)} ? Validated and unused {peso(balance.financial.validated)}
+                  <br/>These figures overlap. A bidding difference does not restore APP capacity.
+                </span>}
+                {balance.reservations?.map(r => <span key={r.id} className="block">{r.prNumber} ? {r.status} ? {peso(r.totalAmount)}</span>)}
               </p>
               <p className={`mt-0.5 font-medium ${overBudget ? 'text-danger' : 'text-success'}`}>
                 This requisition: {totalPending ? 'Pending' : peso(total)}
@@ -391,6 +404,7 @@ function PrFormModal({ existing, onClose, onSaved }) {
                       </span>
                     )}
                   </div>
+                  <BrandField value={line.brandException} set={v=>updateLine(index,'brandException',v)} />
                   <label className="mt-3 block text-xs font-medium text-text-secondary">Technical specifications (optional)<OptionalWorkflowInput as="textarea" rows={3} maxLength={8000} value={line.technicalSpecifications ?? ''} onChange={(event) => updateLine(index, 'technicalSpecifications', event.target.value)} className="mt-1 w-full rounded border border-border-muted bg-surface px-3 py-2 text-sm text-navy" /></label>
                 </div>
               )
@@ -524,7 +538,7 @@ function ModeDeterminationModal({ pr, onClose, onConfirm }) {
                   className="w-full rounded border border-border-muted px-4 py-2 text-sm text-navy focus:border-navy focus:outline-none"
                 >
                   {suggestion.modes.map((mode) => (
-                    <option key={mode.key} value={mode.key}>
+                    <option key={mode.key} value={mode.key} disabled={Boolean(mode.unavailableReason)} title={mode.unavailableReason ?? undefined}>
                       {mode.name} — {mode.citation}
                       {mode.isSuggested ? ' (indicated)' : ''}
                     </option>
@@ -637,7 +651,10 @@ const Fact = ({ label, value, mono }) => (
   </div>
 )
 
-function RequisitionDetail({ pr, onClose }) {
+function RequisitionDetail({ pr, onClose,refresh }) {
+  const permissions = usePermissions()
+  const [printing, setPrinting] = useState(false)
+  if (printing) return <PrPrintPreview pr={pr} onClose={() => setPrinting(false)} />
   const stageIndex = PR_STAGE_SEQUENCE.indexOf(pr.status)
   const historical = pr.fiscalYear === 2025 && Boolean(pr.recoveryImport?.historicalAward)
 
@@ -662,21 +679,25 @@ function RequisitionDetail({ pr, onClose }) {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
             <Badge tone={PR_STATUS_TONES[pr.status]} dot>
-              {historical ? 'Historical requisition' : PR_STATUS_LABELS[pr.status] ?? pr.status}
+              {historical ? 'Historical requisition' : pr.reviewPacket && !pr.reviewPacket.checked?'Awaiting BAC check':PR_STATUS_LABELS[pr.status] ?? pr.status}
             </Badge>
             {pr.isEmergency && <Badge tone="danger">Emergency</Badge>}
             {pr.modeDepartedFromSuggestion && <Badge tone="warning">Departs from threshold</Badge>}
           </div>
-          {!historical && (
-            <InlineAiCopilot
-              scopeContext="pr"
-              entityId={pr.id}
-              entityLabel={pr.prNumber}
-              fiscalYear={pr.fiscalYear ?? 'all'}
-              buttonLabel="AI Splitting & Route Check"
-            />
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" icon={Printer} onClick={() => setPrinting(true)}>Print PR</Button>
+            {!historical && (
+              <InlineAiCopilot
+                scopeContext="pr"
+                entityId={pr.id}
+                entityLabel={pr.prNumber}
+                fiscalYear={pr.fiscalYear ?? 'all'}
+                buttonLabel="AI Splitting & Route Check"
+              />
+            )}
+          </div>
         </div>
+        <IntakePanel pr={pr} permissions={permissions} done={()=>{refresh();onClose()}} />
 
         {pr.returnRemarks && (
           <p className="rounded-md border border-danger/25 bg-danger/10 px-3.5 py-2.5 text-[13px] leading-relaxed text-danger">
@@ -794,6 +815,7 @@ function RequisitionDetail({ pr, onClose }) {
                     <tr key={item.id} className="border-t border-border-muted">
                       <td className="px-4 py-2.5 text-[13px] text-navy">
                         {item.description}
+                        {item.brandException && <p>Technical basis: {item.brandException.basis} / {item.brandException.unit} / {item.brandException.reason}</p>}
                         {item.technicalSpecifications && <p className="mt-1 whitespace-pre-wrap text-xs text-text-secondary">{item.technicalSpecifications}</p>}
                         <p className="mt-1 text-xs text-text-faint">Useful life over one year: {item.hasUsefulLifeOverOneYear == null ? 'Not answered' : item.hasUsefulLifeOverOneYear ? 'Yes' : 'No'}</p>
                         {item.unit && (
@@ -1009,13 +1031,16 @@ export default function PurchaseRequisitions() {
                 {pageRows.map((pr) => {
                   const next = PR_TRANSITION_FOR_STATUS[pr.status]
                   // A null permission means the server decides (endorsement).
-                  const canAdvance = !pr.recoveryImport?.hold && next && (next.permission === null || permissions.has(next.permission))
+                  const needsCheck=pr.reviewPacket && !pr.reviewPacket.checked && pr.status==='pendingDepartmentHeadEndorsement'
+                  const canAdvance = !needsCheck && !pr.recoveryImport?.hold && next && (next.permission === null || permissions.has(next.permission))
                   const returnPermission = PR_RETURN_PERMISSION_FOR_STATUS[pr.status]
                   const canReturn = returnPermission && permissions.has(returnPermission)
 
                   return (
                     <tr key={pr.id} className="border-t border-border-muted">
                       <td className="px-4 py-3 font-mono text-xs text-navy">
+                        {needsCheck && <button type="button" className="block font-semibold text-accent underline" onClick={()=>setViewing(pr)}>BAC pre-check</button>}
+                        {pr.reviewPacket && pr.procurementModeKey==='directAcquisition' && <button type="button" className="block font-semibold text-accent underline" onClick={()=>setViewing(pr)}>Direct Acquisition</button>}
                         {pr.prNumber}<span className="ml-2 text-[11px] text-text-faint">FY {pr.fiscalYear ?? 'Unassigned'}</span>
                         {pr.isEmergency && (
                           <span className="ml-2">
@@ -1060,7 +1085,7 @@ export default function PurchaseRequisitions() {
                       </td>
                       <td className="px-4 py-3 text-[13px] whitespace-nowrap text-text-secondary">{pr.dateRequired}</td>
                       <td className="px-4 py-3">
-                        <Badge tone={PR_STATUS_TONES[pr.status]}>{pr.fiscalYear === 2025 && pr.recoveryImport?.historicalAward ? 'Historical requisition' : PR_STATUS_LABELS[pr.status]}</Badge>
+                        <Badge tone={PR_STATUS_TONES[pr.status]}>{needsCheck?'Awaiting BAC check':pr.fiscalYear === 2025 && pr.recoveryImport?.historicalAward ? 'Historical requisition' : PR_STATUS_LABELS[pr.status]}</Badge>
                         {!(pr.fiscalYear === 2025 && pr.recoveryImport?.historicalAward) && <NextInline next={prNext(pr)} />}
                       </td>
                       <td className="px-4 py-3 whitespace-nowrap">
@@ -1117,7 +1142,7 @@ export default function PurchaseRequisitions() {
         <Pagination {...paginationProps} label="requisitions" />
       </Card>
 
-      {viewing && <RequisitionDetail pr={viewing} onClose={() => setViewing(null)} />}
+      {viewing && <RequisitionDetail refresh={refresh} pr={viewing} onClose={() => setViewing(null)} />}
 
       {returning && (
         <ReturnModal

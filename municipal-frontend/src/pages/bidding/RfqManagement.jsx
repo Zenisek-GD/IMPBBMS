@@ -1,3 +1,4 @@
+import DistributionRegister from './DistributionRegister'
 import OptionalWorkflowInput from '../../components/ui/OptionalWorkflowInput'
 import { useCallback, useEffect, useState } from 'react'
 import { Megaphone, Plus, Inbox, Info, Table2 } from 'lucide-react'
@@ -99,7 +100,7 @@ function CreateRfqModal({ onClose, onCreated }) {
     let cancelled = false
     fetchPrs({ status: 'approved' })
       .then((data) => {
-        if (!cancelled) setPrs(data.filter((pr) => !pr.recoveryImport?.hold && !pr.recoveryImport?.historicalAward))
+        if (!cancelled) setPrs(data.filter((pr) => !(pr.reviewPacket && pr.procurementModeKey==='directAcquisition') && !pr.recoveryImport?.hold && !pr.recoveryImport?.historicalAward))
       })
       .catch(() => {})
     return () => {
@@ -388,6 +389,7 @@ export default function RfqManagement() {
   const [creating, setCreating] = useState(false)
   const [opening, setOpening] = useState(null)
   const [abstractFor, setAbstractFor] = useState(null)
+  const [evidenceFor,setEvidenceFor] = useState(null)
   const [historyFor, setHistoryFor] = useState(null)
   const [scheduleFor, setScheduleFor] = useState(null)
   const [withdrawalFor, setWithdrawalFor] = useState(null)
@@ -530,6 +532,8 @@ export default function RfqManagement() {
                     </td>
                     <td className="px-4 py-3">
                       <div className="flex min-w-[12rem] flex-wrap items-center gap-1.5">
+                        {permissions.hasAny('bidding.publish','bidding.verifyPosting','audit.viewAll') && rfq.status !== 'draft' &&
+                          <Button size="table" variant="secondary" onClick={() => setEvidenceFor(rfq)}>Posting & distribution</Button>}
                         <Button size="table" variant="secondary" onClick={() => setHistoryFor(rfq)}>History / next action</Button>
                         {canPublish && rfq.modeKey === 'smallValueProcurement' && <Button size="table" variant="secondary" onClick={() => {
                           const closing = rfq.closingDate ? new Date(rfq.closingDate).toLocaleString('en-PH', { timeZone: 'Asia/Manila' }) : null
@@ -611,6 +615,7 @@ export default function RfqManagement() {
         <Pagination {...paginationProps} label="solicitations" />
       </Card>
 
+      {evidenceFor && <DistributionRegister rfq={evidenceFor} onClose={()=>setEvidenceFor(null)} />}
       {historyFor && <AttemptHistoryModal rfq={historyFor} onClose={() => setHistoryFor(null)} onChanged={(result) => { refresh(); setMessage(result?.message ?? 'Procurement history updated. Review the next action for the current attempt.') }} />}
 
       {withdrawalFor && <HopeWithdrawalModal rfq={withdrawalFor} onClose={() => setWithdrawalFor(null)} onOpenAbstract={() => { setAbstractFor(withdrawalFor); setWithdrawalFor(null) }} onSaved={(result) => { refresh(); setMessage(result.message) }} />}

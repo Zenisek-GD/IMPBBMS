@@ -7,6 +7,9 @@ import { Contract, Delivery } from "./contractModel.js";
 // Invoice raised by the supplier once a delivery has been accepted
 // (lifecycle step 12). Section 9's invoices table.
 export const Invoice = sequelize.define("Invoice", {
+  directPrId: DataTypes.INTEGER,
+  directFiscalYear: DataTypes.INTEGER,
+  directClaim: DataTypes.JSON,
   invoiceNo: { type: DataTypes.STRING, allowNull: false, unique: true },
   supplierInvoiceRef: { type: DataTypes.STRING, allowNull: true },
   amount: { type: DataTypes.DECIMAL(15, 2), allowNull: false },
@@ -28,6 +31,7 @@ Invoice.belongsTo(Vendor, { as: "vendor", foreignKey: "vendorId" });
 // payment" — two distinct acts, so preparation and release are separate
 // columns and the same person may not do both (see paymentController).
 export const Payment = sequelize.define("Payment", {
+  voucherApproval: DataTypes.JSON,
   disbursementNo: { type: DataTypes.STRING, allowNull: false, unique: true },
 
   // ── gross − deductions = net ───────────────────────────────────────────────

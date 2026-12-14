@@ -188,6 +188,7 @@ function createIntegrationMockStore(t) {
     quantity: 1,
     targetStartQuarter: "Q2",
     targetCompletionQuarter: "Q3",
+    sourcingProfile: "nonCse",
     justification: "Within municipal SVP ceiling",
     justificationStatus: "provided",
     fiscalYear: 2026,
@@ -487,7 +488,7 @@ describe("MS-10, MS-11, MS-12 HTTP Integration: PPMP/APP Gate, GPPB MSF Form & S
       // 1. Policy endpoint returns defaults
       const polRes = await fetch(`${baseUrl}/api/market-scoping/policy`);
       assert.equal(polRes.status, 200);
-      assert.equal((await polRes.json()).gateMode, "advisory");
+      assert.equal((await polRes.json()).gateMode, "mandatory");
 
       // 2. Enable mandatoryAboveThreshold (₱200k) -> unlinked APP entry ₱350k submit MUST return 409 MARKET_SCOPING_REQUIRED
       store.settings.set(

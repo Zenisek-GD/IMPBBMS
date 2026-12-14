@@ -258,10 +258,10 @@ export const DASHBOARDS = {
     stats: (data) => [
       {
         label: 'Awaiting your endorsement',
-        value: countWhere(data.prs, (p) => p.status === 'pendingDepartmentHeadEndorsement'),
+        value: countWhere(data.prs, (p) => p.status === 'pendingDepartmentHeadEndorsement' && (!p.reviewPacket || p.reviewPacket.checked)),
         hint: 'Requisitions from your office',
         tone:
-          countWhere(data.prs, (p) => p.status === 'pendingDepartmentHeadEndorsement') > 0
+          countWhere(data.prs, (p) => p.status === 'pendingDepartmentHeadEndorsement' && (!p.reviewPacket || p.reviewPacket.checked)) > 0
             ? 'warning'
             : undefined,
       },

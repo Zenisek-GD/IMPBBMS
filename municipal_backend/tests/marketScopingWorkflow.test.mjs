@@ -1457,7 +1457,7 @@ describe("MS-04..MS-09: Market Scoping Workflow, Evidence, Calculator & Revision
 
       // Update item in-place with item.id -> observation keeps its marketScopingItemId!
       const itemUpdateRes = await patch(`/api/market-scoping/${study.id}`, {
-        items: [{ id: itemId, itemName: "24-Port Managed Switch PoE+", unit: "unit", quantity: 5, estimatedUnitCost: 30000 }],
+        items: [{ id: itemId, itemName: "24-Port Managed Switch PoE+", technicalSpecifications:"24 gigabit ports, 370W power budget", unit: "unit", quantity: 5, estimatedUnitCost: 30000 }],
       });
       assert.equal(itemUpdateRes.status, 200);
       assert.equal((await itemUpdateRes.json()).observations[0].marketScopingItemId, itemId);

@@ -1,3 +1,4 @@
+import PriceIndex from './PriceIndex'
 import { useCallback, useEffect, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import {
@@ -1067,7 +1068,7 @@ export default function MarketScopingForm() {
 
             <LargeFormPage.Section
               title="Requirement Line Items (optional multi-item breakdown)"
-              description="Break down the requirement into distinct items if you plan to record item-specific price observations."
+              description="For each item, give specifications or attach a photo with the item name in its description. Link a BAC price or a market observation to each item."
             >
               <div className="space-y-3">
                 {items.map((item, idx) => (
@@ -1684,8 +1685,18 @@ export default function MarketScopingForm() {
 
             <LargeFormPage.Section title="4B. Record Price Observation">
               <div className="space-y-3">
+                <PriceIndex items={items} onUse={async (priceIndexId, marketScopingItemId) => {
+                  await createObservation(id, { priceIndexId, marketScopingItemId })
+                  await reloadStudy(id)
+                }} />
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                   <div>
+                    {items.length>0 && <label className={labelCls}>Scoping item
+                      <select className="mb-3 block w-full rounded border bg-surface p-2" value={newObs.marketScopingItemId ?? ''} onChange={e=>setNewObs({...newObs,marketScopingItemId:e.target.value})}>
+                        <option value="">Whole project</option>
+                        {items.map(i=><option key={i.id} value={i.id}>{i.itemName}</option>)}
+                      </select>
+                    </label>}
                     <label className={labelCls}>Source Type</label>
                     <select
                       className={inputCls}

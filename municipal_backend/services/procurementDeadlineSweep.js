@@ -1,3 +1,4 @@
+import { sendPrReminders } from "./prReminders.js";
 import { Op } from "sequelize";
 import { Rfq } from "../models/biddingModel.js";
 import { withAuditTransaction } from "./auditLog.js";
@@ -29,7 +30,7 @@ export const startProcurementDeadlineSweep = () => {
   const run = async () => {
     if (running) return;
     running = true;
-    try { await closeExpiredProcurements(); }
+    try { await closeExpiredProcurements(); await sendPrReminders(); }
     catch (error) { console.error("[procurement] deadline processing failed:", error.name); }
     finally { running = false; }
   };

@@ -81,8 +81,15 @@ test("APP, requisition and appropriation records enforce scope, atomic audits an
     const results = await Promise.allSettled([1, 2].map(() => call(appApi.createAppEntry, requester, {}, appPayload(officeA, limited, aipA, 70))));
     assert.equal(results.filter((result) => result.status === "fulfilled").length, 1);
     const entry = results.find((result) => result.status === "fulfilled").value;
+    await call(appApi.updateAppEntry,requester,{id:entry.id},{
+      procurementSchedule:{frequency:"annual",supplyType:"Office supplies",periods:[{deadline:"2028-12-29",quantity:1,amount:70}]},
+      justificationStatus:"provided",justification:"Approved competitive procurement for scheduled office requirements."
+    });
+    await m.MarketScoping.create({referenceNo:"QA-MS-RACE",title:entry.projectTitle,departmentId:officeA.id,
+      appEntryId:entry.id,createdById:requester.id,conductedById:requester.id,proposedAbc:70,fiscalYear:2028,
+      status:"completed",validUntil:"2028-12-31",comparableObservationCount:1,medianTotalPrice:70});
     const transitions = await Promise.allSettled([1, 2].map(() => call(appApi.transitionAppEntry, requester, { id: entry.id }, { action: "submit" })));
-    assert.equal(transitions.filter((result) => result.status === "fulfilled").length, 1);
+    assert.equal(transitions.filter((result) => result.status === "fulfilled").length, 1, transitions.map(r=>r.reason?.message).join(", "));
     assert.equal(await m.AuditLog.count({ where: { actionType: "app.transition", entityId: entry.id } }), 1);
   });
   await t.test("requisitions derive ownership from the approved plan and scoped heads see only their queue", async () => {

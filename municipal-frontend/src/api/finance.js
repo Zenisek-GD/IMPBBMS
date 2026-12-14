@@ -9,8 +9,11 @@ export const submitInvoice = (payload) =>
 export const resubmitInvoice = (id, payload) =>
   apiClient.post(`/finance/invoices/${id}/resubmit`, payload).then((res) => res.data)
 
-export const certifyInvoice = (id, decision, remarks) =>
-  apiClient.post(`/finance/invoices/${id}/certify`, { decision, remarks }).then((res) => res.data)
+export const certifyInvoice = (id, decision, remarks, assessment = {}) =>
+  apiClient.post(`/finance/invoices/${id}/certify`, { ...assessment, decision, remarks }).then((res) => res.data)
+
+export const approveVoucher = (paymentId, payload) =>
+  apiClient.post(`/finance/payments/${paymentId}/approve`, payload).then(res => res.data)
 
 export const releasePayment = (paymentId, payload) =>
   apiClient.post(`/finance/payments/${paymentId}/release`, payload).then((res) => res.data)

@@ -485,7 +485,7 @@ export const sanitizeDssPayloadForAi = (dssOverview = {}, roleKey = "authorizedO
     thinData: Boolean(dssOverview.thin),
     lguProfile: {
       lguType: String(thresholds.lguType ?? "municipality"),
-      incomeClass: String(thresholds.incomeClass ?? "2nd"),
+      incomeClass: String(thresholds.incomeClass ?? "1st"),
       svpCeiling: Number(thresholds.svpCeiling ?? dssOverview.riskSignals?.svpCeiling ?? 400_000),
       directAcquisitionCeiling: Number(thresholds.directAcquisitionCeiling ?? 200_000),
       postingExemptionCeiling: Number(thresholds.postingExemptionCeiling ?? 200_000),

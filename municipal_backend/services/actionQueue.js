@@ -1,3 +1,4 @@
+import { ProcurementMode } from "../models/procurementModeModel.js";
 import { Op } from "sequelize";
 import { ProjectAllocation, BudgetControlRequest } from "../models/budgetControlModel.js";
 import { createDocumentFiscalYearResolver } from "./documentFiscalYear.js";
@@ -180,15 +181,27 @@ export const buildActionQueue = async ({ user, permissions = permissionsOf(user)
         const where = broad ? {} : { departmentId: { [Op.in]: [...new Set([...accessible, ...headed].filter(Boolean))] } };
         const entries = await PrHeader.findAll({
           where,
-          attributes: ["id", "prNumber", "purpose", "status", "totalAmount", "dateRequired", "requesterId", "updatedAt", "departmentId"],
-          include: [{ model: AppEntry, as: "appEntry", attributes: ["fiscalYear"], include: [{ model: Appropriation, as: "appropriation", attributes: ["fiscalYear"] }] }],
+          attributes: ["id", "prNumber", "purpose", "status", "reviewPacket", "directPurchase", "procurementModeId", "totalAmount", "dateRequired", "requesterId", "updatedAt", "departmentId"],
+          include: [
+            { model: ProcurementMode, as: "procurementMode", attributes: ["key"] },
+            { model: AppEntry, as: "appEntry", attributes: ["fiscalYear"], include: [{ model: Appropriation, as: "appropriation", attributes: ["fiscalYear"] }] }
+          ],
           order: [["dateRequired", "ASC"], ["updatedAt", "ASC"]],
         });
         for (const entry of entries) {
           const scoped = new Set(permissions);
           if (headed.has(Number(entry.departmentId))) scoped.add("pr.endorse");
           else if (!accessible.includes(Number(entry.departmentId))) scoped.delete("pr.endorse");
-          const action = actionableTransition(PR_TRANSITIONS, scoped, entry.status, user.id, entry.requesterId);
+          const needsIntake=entry.reviewPacket && !entry.reviewPacket.checked && entry.status==="pendingDepartmentHeadEndorsement";
+          let action = needsIntake
+            ? (permissions.has("pr.review") && entry.requesterId!==user.id ? {label:"Check PR documents before endorsement"} : null)
+            : actionableTransition(PR_TRANSITIONS, scoped, entry.status, user.id, entry.requesterId);
+          if (entry.reviewPacket?.checked && entry.status==="approved" && entry.procurementMode?.key==="directAcquisition") {
+            if (!entry.directPurchase && user.id!==entry.requesterId && scoped.has("pr.approve"))
+              action={label:"Review Direct Acquisition authority and source"};
+            if (entry.directPurchase?.stage==="authorized" && scoped.has("pr.endorse") && user.id!==entry.directPurchase.authorization.by)
+              action={label:"File the purchase receipt and expense claim"};
+          }
           if (action) rows.push(actionItem({
             type: "pr", id: entry.id, title: entry.prNumber, subtitle: entry.purpose || "Purchase requisition",
             stage: entry.status, href: "/purchase-requisitions", amount: entry.totalAmount, fiscalYear: fiscalYearOf(entry),
@@ -382,10 +395,10 @@ export const buildActionQueue = async ({ user, permissions = permissionsOf(user)
       })());
     }
 
-    if (anyPermission(permissions, ["contract.draft", "contract.sign", "delivery.submitInvoice", "delivery.report", "payment.certify", "payment.release"])) {
+    if (anyPermission(permissions, ["contract.draft", "contract.sign", "delivery.submitInvoice", "delivery.report", "payment.certify", "payment.approveVoucher", "payment.release"])) {
       jobs.push((async () => {
         const vendor = permissions.has("delivery.submitInvoice") ? await Vendor.findOne({ where: { userId: user.id } }) : null;
-        const internal = anyPermission(permissions, ["contract.draft", "contract.sign", "delivery.report", "payment.certify", "payment.release"]);
+        const internal = anyPermission(permissions, ["contract.draft", "contract.sign", "delivery.report", "payment.certify", "payment.approveVoucher", "payment.release"]);
         const contracts = await Contract.findAll({ where: { ...(internal ? {} : { vendorId: vendor?.id ?? -1 }), status: { [Op.in]: ["draft", "pendingSignatures", "active"] } }, include: contractYearInclude });
         for (const contract of contracts) {
           const ownSupplier = vendor && Number(contract.vendorId) === Number(vendor.id);
@@ -402,11 +415,15 @@ export const buildActionQueue = async ({ user, permissions = permissionsOf(user)
         }
         if (permissions.has("payment.certify")) {
           const invoices = await Invoice.findAll({ where: { status: "submitted" }, include: [{ model: Contract, as: "contract", include: contractYearInclude }] });
-          for (const invoice of invoices) rows.push(actionItem({ type: "invoice", id: invoice.id, title: invoice.invoiceNo, subtitle: invoice.contract?.contractNo, stage: "submitted", fiscalYear: contractYear(invoice.contract), amount: invoice.amount, href: "/invoices", action: "Review the invoice and prepare its voucher", actionLabel: "Open invoice" }));
+          for (const invoice of invoices) rows.push(actionItem({ type: "invoice", id: invoice.id, title: invoice.invoiceNo, subtitle: invoice.directClaim?.prNumber ?? invoice.contract?.contractNo, stage: "submitted", fiscalYear: invoice.directFiscalYear ?? contractYear(invoice.contract), amount: invoice.amount, href: "/invoices", action: "Review the invoice and prepare its voucher", actionLabel: "Open invoice" }));
         }
-        if (permissions.has("payment.release")) {
+        if (anyPermission(permissions, ["payment.approveVoucher","payment.release"])) {
           const payments = await Payment.findAll({ where: { status: "prepared", preparedById: { [Op.ne]: user.id } }, include: [{ model: Invoice, as: "invoice", where: { status: "certified" }, include: [{ model: Contract, as: "contract", include: contractYearInclude }] }] });
-          for (const payment of payments) rows.push(actionItem({ type: "payment", id: payment.id, title: payment.disbursementNo, subtitle: payment.invoice?.invoiceNo, stage: "prepared", fiscalYear: contractYear(payment.invoice?.contract), amount: payment.amount, href: "/invoices", action: "Review and release the supplier payment", actionLabel: "Open voucher" }));
+          for (const payment of payments) {
+            const approved = payment.voucherApproval;
+            if (!permissions.has(approved ? "payment.release" : "payment.approveVoucher") || approved?.by === user.id) continue;
+            rows.push(actionItem({ type: "payment", id: payment.id, title: payment.disbursementNo, subtitle: payment.invoice?.invoiceNo, stage: "prepared", fiscalYear: payment.invoice?.directFiscalYear ?? contractYear(payment.invoice?.contract), amount: payment.amount, href: "/invoices", action: approved ? "Review and release the supplier payment" : "Review voucher and certifications", actionLabel: "Open voucher" }));
+          }
         }
       })());
     }

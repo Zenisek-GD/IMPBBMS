@@ -56,6 +56,13 @@ const certificate = ({ heading, body }) => ({
   margins: { top: "12mm", right: "12mm", bottom: "12mm", left: "12mm" },
 });
 
+// Keep these rows together so older, unchanged stock PR layouts can be upgraded
+// without overwriting an officer's customized template.
+export const PR_REVIEW_ROWS = `
+  <tr><td colspan="2" style="border:0"><strong>Project:</strong> {project_title}</td></tr>
+  <tr><td colspan="2" style="border:0"><strong>BAC verification:</strong> {pr_bac_reference}</td></tr>
+  <tr><td colspan="2" style="border:0"><strong>Request status:</strong> {pr_status}</td></tr>`;
+
 export const DEFAULT_TEMPLATES = [
   {
     key: "invitation-to-bid-standard",
@@ -227,7 +234,7 @@ from receipt of the Notice to Proceed, on or before {delivery_deadline}.</p>
     <td style="border:0"><strong>Office:</strong> {implementing_office}</td>
     <td style="border:0"><strong>Fund:</strong> {fund_source}</td>
   </tr>
-  <tr><td colspan="2" style="border:0"><strong>Purpose:</strong> {pr_purpose}</td></tr>
+  <tr><td colspan="2" style="border:0"><strong>Purpose:</strong> {pr_purpose}</td></tr>${PR_REVIEW_ROWS}
 </table>
 {pr_line_items_table}
 <p style="text-align:right; margin-top:8pt"><strong>Total: {pr_total}</strong><br>
@@ -237,6 +244,16 @@ from receipt of the Notice to Proceed, on or before {delivery_deadline}.</p>
     <td style="width:50%; padding:10pt; vertical-align:top">
       Requested by:<div style="margin-top:28pt; font-weight:bold">{requester_name}</div>
       <div>Requesting Officer</div>
+    </td>
+    <td style="width:50%; padding:10pt; vertical-align:top">
+      Endorsed by:<div style="margin-top:28pt">_________________________</div>
+      <div>Department Head / Date</div>
+    </td>
+  </tr>
+  <tr>
+    <td style="width:50%; padding:10pt; vertical-align:top">
+      Funds certified by:<div style="margin-top:28pt">_________________________</div>
+      <div>Municipal Treasurer / Date</div>
     </td>
     <td style="width:50%; padding:10pt; vertical-align:top">
       Approved by:<div style="margin-top:28pt; font-weight:bold">{signatory_name}</div>

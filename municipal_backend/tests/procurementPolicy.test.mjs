@@ -61,8 +61,8 @@ test("central category limits affect amount checks, mode suggestions and pre-bid
   ]};
   assert.ok(procurementAmountError(101,"directAcquisition",lgu,"goods"));
   assert.equal(procurementAmountError(100,"directAcquisition",lgu,"goods"),null);
-  assert.equal(suggestProcurementMode(300,lgu,"goods").requiresPosting,true);
-  assert.equal(suggestProcurementMode(300,lgu,"goods").suggested,"smallValueProcurement");
+  assert.equal(suggestProcurementMode(300,lgu,"goods","nonCse").requiresPosting,true);
+  assert.equal(suggestProcurementMode(300,lgu,"goods","nonCse").suggested,"smallValueProcurement");
   assert.equal(requiresPrebidConference(500,lgu,"goods"),true);
   assert.equal(requiresPrebidConference(500,lgu,"consulting"),false);
 });

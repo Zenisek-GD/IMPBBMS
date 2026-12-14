@@ -137,7 +137,7 @@ export const invoiceQueue = (invoices, permissions) =>
     .filter((invoice) => {
       if (invoice.status === 'submitted') return permissions.has('payment.certify')
       // Certified but not yet released is the Treasurer's.
-      if (invoice.status === 'certified') return permissions.has('payment.release')
+      if (invoice.status === 'certified') return permissions.has(invoice.payment?.voucherApprovedAt ? 'payment.release' : 'payment.approveVoucher')
       return false
     })
     .map((invoice) =>

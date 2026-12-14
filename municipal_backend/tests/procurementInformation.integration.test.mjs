@@ -1,3 +1,4 @@
+import { proof, handoverCase, engineeringStudy, pastNotices, documentedVoucher } from "./validationFixtures.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
@@ -31,9 +32,11 @@ test("procurement information persists through planning, requisition, bidding an
   const { COMPLIANCE_REQUIREMENTS } = await import("../services/evaluationPolicy.js");
   const { migrateProcurementInformation } = await import("../services/migrateProcurementInformation.js");
   const { verifyChain } = await import("../services/auditLog.js");
+  const {buildPrPrint,printPr}=await import("../controllers/prPrintController.js");
   const { resolvePlaceholders } = await import("../services/placeholderResolver.js");
-  const office = await m.Department.create({ name: "Test service office", code: "QA" });
-  const permissions = ["app.view", "app.create", "app.submit", "app.consolidate", "app.certify", "app.approve", "pr.create", "pr.view", "pr.endorse", "pr.certifyCash", "pr.approve", "pr.certify", "pr.obligate", "pr.determineMode", "bidding.view", "bidding.publish", "bidding.evaluate", "bidding.technicalInput", "bidding.chairEvaluation", "bidding.award", "bidding.submitBid"];
+  process.env.SUPPLY_OFFICE_CODE="QA";
+  const office = await m.Department.create({ name: "Municipal Engineering Office (fictional)", code: "QA" });
+  const permissions = ["marketScoping.view","marketScoping.edit","marketScoping.submit","marketScoping.verify","marketScoping.complete","app.view", "app.create", "app.submit", "app.consolidate", "app.certify", "app.approve", "pr.create", "pr.view", "pr.endorse", "pr.certifyCash", "pr.approve", "pr.certify", "pr.obligate", "pr.determineMode", "bidding.view", "bidding.publish", "bidding.evaluate", "bidding.technicalInput", "bidding.chairEvaluation", "bidding.award", "bidding.submitBid"];
   const user = async (key, suffix = "") => {
     const [role] = await m.Role.findOrCreate({ where: { key }, defaults: { name: key } });
     const actor = await m.User.create({ name: `Test ${key}${suffix}`, email: `${key}${suffix}@example.test`, password: "ExampleTestPassword123!", roleId: role.id, departmentId: office.id, status: "active" });
@@ -57,7 +60,7 @@ test("procurement information persists through planning, requisition, bidding an
     if (status >= 400) throw Object.assign(new Error(output?.message ?? "Request rejected"), { status });
     return output;
   };
-  const year = new Date(Date.now() + 8 * 3600000).getUTCFullYear();
+  const year = new Date(Date.now() + 14*86400000 + 8 * 3600000).getUTCFullYear();
   const requiredDate = new Date(Date.now() + 60 * 864e5).toISOString().slice(0, 10);
   const program = await m.InvestmentProgram.create({ fiscalYear: year, title: "Test adopted program", status: "adopted" });
   const aip = await m.AipEntry.create({ title: "Test programmed project", investmentProgramId: program.id, implementingUnitId: office.id, expectedOutput: "Configured test output", estimatedCost: 20000 });
@@ -85,15 +88,30 @@ test("procurement information persists through planning, requisition, bidding an
     assert.deepEqual(await migrateProcurementInformation(), { added: [], changed: [] });
   });
   await t.test("public-bidding Not Applicable saves without sample defaults and alternative modes require real justification", async () => {
-    const payload = { projectTitle: "Test procurement project", category: "goods", categoryDetails: "Test equipment category", abc: 1000, fiscalYear: year, targetStartQuarter: "Q1", targetCompletionQuarter: "Q4", implementingUnitId: office.id, aipEntryId: aip.id, appropriationId: funding.id, procurementMode: mode.key, justificationStatus: "notApplicable", fundSource: "Test earmarked funding", papCode: "QA-PAP", accountCode: "QA-ACCOUNT", mfoId: "QA-MFO" };
+    const payload = { procurementSchedule:{supplyType:"Other supplies",frequency:"annual",periods:[{deadline:`${year}-12-31`,amount:1000,quantity:1}]},projectTitle: "Survey field kit for municipal road mapping", category: "goods", categoryDetails: "Test equipment category", abc: 1000, fiscalYear: year, targetStartQuarter: "Q1", targetCompletionQuarter: "Q4", implementingUnitId: office.id, aipEntryId: aip.id, appropriationId: funding.id, procurementMode: mode.key, justificationStatus: "notApplicable", fundSource: "Test earmarked funding", papCode: "QA-PAP", accountCode: "QA-ACCOUNT", mfoId: "QA-MFO" };
     await assert.rejects(call(appApi.createAppEntry, requester, {}, { ...payload, procurementMode: "directAcquisition" }), /cannot be marked/);
     app = await call(appApi.createAppEntry, requester, {}, { projectTitle: payload.projectTitle, fiscalYear: year, abc: "Pending", targetStartQuarter: "Not Available" });
     assert.equal(app.status, "draft"); assert.equal(app.abc, null); assert.equal(app.aipEntryId, null);
     await assert.rejects(call(appApi.transitionAppEntry, requester, { id: app.id }, { action: "submit" }), /category/);
     app = await call(appApi.updateAppEntry, requester, { id: app.id }, payload);
     assert.equal(app.justificationStatus, "notApplicable"); assert.equal(app.expectedOutput, "Configured test output");
+    await assert.rejects(call(appApi.transitionAppEntry,requester,{id:app.id},{action:"submit"}),/Market Scoping/);
+    await engineeringStudy({m, call, app, office, requester, secretariat, chair, head, year, assert});
     for (const [action, actor] of [["submit", requester], ["consolidate", chair], ["certify", budget], ["approve", hope]]) await call(appApi.transitionAppEntry, actor, { id: app.id }, { action, ...attendance });
     assert.equal((await m.AppEntry.findByPk(app.id)).status, "locked");
+    const {sendPrReminders}=await import("../services/prReminders.js");
+    const {Notification}=await import("../models/notificationModel.js");
+    const events=()=>Notification.count({where:{recipientId:requester.id,refEntity:"appEntry",refId:app.id}});
+    const before=await events();
+    for(const day of ["10","11","17","18"]) await sendPrReminders(new Date(`${year}-12-${day}T04:00:00Z`));
+    assert.equal(await events(),before+2);
+    const {executeAiTool} = await import("../services/aiToolsRegistry.js");
+    const advisory = await executeAiTool("check_app_entry_compliance",{appEntryId:app.id},
+      {req:{currentUser:chair, permissions:new Set(permissions)}});
+    assert.ok(advisory.ok, JSON.stringify(advisory));
+    assert.equal(advisory.result.modeCompliance.validForSelectedMode,true);
+    assert.equal((await m.AppEntry.findByPk(app.id)).status,"locked");
+
     await m.ProjectAllocation.create({ appEntryId: app.id, appropriationId: funding.id, fiscalYear: year, amount: 1000, status: "active" });
   });
   await t.test("historical evidence saves across stages without changing a held record or its workflow", async () => {
@@ -131,8 +149,12 @@ test("procurement information persists through planning, requisition, bidding an
   });
   await t.test("blank answers remain unanswered drafts; explicit No and Not Applicable persist through approvals", async () => {
     const purpose = "Test office operations and the required replacement of aging inventory. ".repeat(5).trim();
-    pr = await call(prApi.createPr, requester, {}, { appEntryId: app.id, purpose, dateRequired: "Pending", lineItems: [{ description: "Test equipment", unitCost: "Not Available" }] });
+    pr = await call(prApi.createPr, requester, {}, { appEntryId: app.id, plannedDate:`${year}-12-31`,purpose, dateRequired: "Pending", lineItems: [{ description: "Test equipment", unitCost: "Not Available" }] });
     assert.equal(pr.dateRequired, null); assert.equal(pr.totalAmount, null); assert.equal(pr.lineItems[0].lineTotal, null);
+    const draftPrint=await buildPrPrint({params:{id:pr.id},currentUser:requester,permissions:new Set(["pr.view"])});
+    assert.match(draftPrint.html,/DRAFT - For review only/);
+    assert.match(draftPrint.html,/Total: Pending/);
+    assert.doesNotMatch(draftPrint.html,/ZERO PESOS/);
     await assert.rejects(call(prApi.transitionPr, requester, { id: pr.id }, { action: "submit" }), /valid date required/);
     pr = await call(prApi.updatePr, requester, { id: pr.id }, { dateRequired: requiredDate, isEmergency: false });
     await assert.rejects(call(prApi.transitionPr, requester, { id: pr.id }, { action: "submit" }), /positive quantity and unit cost/);
@@ -145,12 +167,47 @@ test("procurement information persists through planning, requisition, bidding an
     const line = { ...pr.lineItems[0], hasUsefulLifeOverOneYear: "no" };
     pr = await call(prApi.updatePr, requester, { id: pr.id }, { isEmergency: "false", justificationStatus: "notApplicable", justification: "", lineItems: [line] });
     assert.equal(pr.isEmergency, false); assert.equal(pr.lineItems[0].hasUsefulLifeOverOneYear, false); assert.equal(pr.justificationStatus, "notApplicable");
-    for (const [action, actor] of [["submit", requester], ["endorse", head], ["certifyCash", treasurer], ["approve", hope], ["certify", budget], ["obligate", accountant], ["determineMode", chair]]) await call(prApi.transitionPr, actor, { id: pr.id }, { action, procurementModeKey: mode.key, justificationStatus: action === "determineMode" ? "notApplicable" : undefined, ...attendance });
+    await call(prApi.transitionPr, requester,{id:pr.id},{action:"submit"});
+    await assert.rejects(call(prApi.transitionPr, head,{id:pr.id},{action:"endorse"}),/BAC Secretariat/);
+    const check={decision:"check",reference:"QA-INTAKE-1"};
+    await assert.rejects(call(prApi.reviewIntake, requester,{id:pr.id},check),{status:403});
+    await call(prApi.listCanvassers,secretariat);
+    const bacScope={permissions:new Set(["pr.review","bidding.publish"])};
+    await call(prApi.reviewIntake,secretariat,{id:pr.id},{decision:"return",reference:"Confirm detailed specifications"},bacScope);
+    assert.equal((await m.PrHeader.findByPk(pr.id)).reviewPacket,null);
+    await call(prApi.transitionPr,requester,{id:pr.id},{action:"submit"});
+    await call(prApi.reviewIntake, secretariat,{id:pr.id},check,bacScope);
+    await assert.rejects(call(prApi.reviewIntake, secretariat,{id:pr.id},check,bacScope),{status:409});
+    for (const [action, actor] of [["endorse", head], ["certifyCash", treasurer], ["approve", hope], ["certify", budget], ["obligate", accountant], ["determineMode", chair]]) await call(prApi.transitionPr, actor, { id: pr.id }, { action, procurementModeKey: mode.key, justificationStatus: action === "determineMode" ? "notApplicable" : undefined, ...attendance });
     const reopened = (await call(prApi.listPrs, secretariat)).find((row) => row.id === pr.id);
     assert.equal(reopened.status, "approved"); assert.equal(reopened.modeJustificationStatus, "notApplicable"); assert.match(reopened.lineItems[0].technicalSpecifications, /<text>/); assert.equal(reopened.plannedFundSource, "Test earmarked funding");
     const document = await resolvePlaceholders({ documentType: "purchaseRequest", entityId: pr.id, currentUser: requester });
     assert.equal(document.context.emergency_purchase, "No"); assert.equal(document.context.emergency_justification, "Not Applicable");
     assert.match(document.context.pr_line_items_table, /&lt;text&gt; &amp; symbols/); assert.doesNotMatch(document.context.pr_line_items_table, /<text>/);
+  });
+  await t.test("Print PR uses the saved request, checks office access and leaves approvals intact",async()=>{
+    const req={params:{id:pr.id},currentUser:requester,permissions:new Set(["pr.view"]),ip:"127.0.0.1"};
+    const before=(await m.PrHeader.findByPk(pr.id)).toJSON();
+    const copy=await buildPrPrint(req);
+    for(const value of [pr.prNumber,"PURCHASE REQUEST","QA-INTAKE-1","Department Head","Municipal Treasurer","Municipal Mayor","Cleared for procurement","1,000.00"])
+      assert.ok(copy.html.includes(value),value);
+    assert.doesNotMatch(copy.html,/<text>|\{pr_[a-z_]+\}/);
+    await assert.rejects(buildPrPrint({...req,currentUser:{...requester.get(),departmentId:office.id+1}}),{status:403});
+    await assert.rejects(printPr({...req,query:{format:"pdf",revision:"old"}},{setHeader(){}}),{status:409});
+    if(process.env.CHROME_PATH){
+      const headers={};
+      let buffer;
+      const {closeBrowser}=await import("../services/pdfRenderer.js");
+      try{
+        await printPr({...req,query:{format:"pdf",revision:copy.revision}},{
+          setHeader:(key,value)=>{headers[key]=value}, send:pdf=>{buffer=pdf}
+        });
+        assert.equal(headers["Content-Type"],"application/pdf");
+        assert.equal(buffer.subarray(0,5).toString(),"%PDF-");
+        if(process.env.PR_PRINT_TEST_OUTPUT) await (await import("node:fs/promises")).writeFile(process.env.PR_PRINT_TEST_OUTPUT,buffer);
+      } finally {await closeBrowser()}
+    }
+    assert.deepEqual((await m.PrHeader.findByPk(pr.id)).toJSON(),before);
   });
   await t.test("solicitation details and optional pre-bid No survive saving, reading and publication", async () => {
     await assert.rejects(call(bidding.createRfq, secretariat, {}, { prHeaderId: pr.id, category: "consulting" }), /match the approved procurement plan/);
@@ -192,7 +249,7 @@ test("procurement information persists through planning, requisition, bidding an
     const recorded = await call(vendorApi.recordCounterSubmission, secretariat, {}, { businessName: "Synthetic supplier", supplierCategory: "Test supplier category", organizationType: "corporation", contactPerson: "Test representative", contactEmail: "vendor@example.test", contactPhone: "", address: "Test address", documents: [{ docType: "philgeps", label: "Test registration document" }], receivedAt: new Date().toISOString().slice(0, 10), receiptConfirmed: true });
     supplier = await user("vendor");
     const vendor = await m.Vendor.findByPk(recorded.id);
-    await vendor.update({ userId: supplier.id, registrationStatus: "verified", philgepsRegistrationNo: "QA-REG", philgepsExpiry: `${year + 1}-12-31` });
+    await vendor.update({ userId: supplier.id, registrationStatus: "verified", philgepsMembership:"platinum", philgepsRegistrationNo: "QA-REG", philgepsExpiry: `${year + 1}-12-31` });
     assert.equal((await call(vendorApi.getMyVendorProfile, supplier)).supplierCategory, "Test supplier category");
     const reference = crypto.randomUUID(), ticket = crypto.randomBytes(32).toString("hex");
     await OtpChallenge.create({ reference, purpose: "bidSubmission", codeHash: "test-fixture", deliveredTo: supplier.email, userId: supplier.id, expiresAt: new Date(Date.now() + 600000), consumedAt: new Date(), ticketHash: crypto.createHash("sha256").update(ticket).digest("hex"), ticketExpiresAt: new Date(Date.now() + 600000), contextRef: "rfq", contextId: rfq.id });
@@ -214,7 +271,23 @@ test("procurement information persists through planning, requisition, bidding an
     const elapsedDeadline = new Date(Date.now() - 1800000);
     await m.Rfq.update({ closingDate: elapsedDeadline, openingDate: elapsedDeadline }, { where: { id: rfq.id } });
     await call(bidding.closeRfq, secretariat, { id: rfq.id });
+    assert.equal((await m.Rfq.findByPk(rfq.id)).philgepsPostedAt,null);
+    await assert.rejects(call(bidding.openBids, secretariat, {id:rfq.id}), /Verify timely/);
+    const evidence = await import("../controllers/procurementEvidenceController.js");
+    const past = new Date(Date.now()-10*86400000);
+    await m.Rfq.update({schedulePublishedAt:new Date(past.getTime()-10000)},{where:{id:rfq.id}});
+    await m.Announcement.create({rfqId:rfq.id,title:rfq.title,body:"Fictional RFQ notice",status:"published",publishedAt:past});
+    for(const channel of ["philgeps","premises"]) {
+      const row = await call(evidence.saveEvidence,secretariat,{id:rfq.id},{channel,eventAt:past.toISOString(),reference:"TEST-"+channel,proof:"TEST file 001"});
+      const params = {id:rfq.id,recordId:row.id};
+      const review = {status:"verified",remarks:"Checked fictional record."};
+      await assert.rejects(call(evidence.reviewEvidence,secretariat,params,review),/separate reviewer/);
+      await call(evidence.reviewEvidence,chair,params,review);
+    }
+    assert.equal((await m.Rfq.findByPk(rfq.id)).philgepsReference,"TEST-philgeps");
     await call(bidding.openBids, secretariat, { id: rfq.id }, { witnesses: "Test witness" });
+    const abstract = await call(bidding.abstractOfBids,secretariat,{id:rfq.id});
+    assert.equal(abstract.abc,1000);
     await call(twgApi.declareTwgConflict, twg, { id: rfq.id }, { declared: true });
     await call(twgApi.saveTwg, twg, { bidId: bid.id }, { status: "submitted", requirements: [{ requirement: "Test specification", complianceStatus: "compliant", findings: "Test evidence verified" }], recommendation: "compliant", remarks: "Test specification satisfied." });
     const checks = Object.fromEntries(COMPLIANCE_REQUIREMENTS.goods.map((row) => [row.key, "compliant"]));
@@ -283,16 +356,85 @@ test("procurement information persists through planning, requisition, bidding an
     assert.equal(storedDelivery.deliveredAt, null);
     const claim = { contractId: draft.id, deliveryId: delivery.id, amount: 900 };
     await assert.rejects(call(payments.submitInvoice, supplier, {}, claim, supplierScope), /accepted delivery/);
-    await call(contracts.inspectDelivery, head, { deliveryId: delivery.id }, { result: "accepted", acceptedValue: "Not Available" }, inspection);
+    await assert.rejects(call(contracts.inspectDelivery,{...head.get({plain:true}),departmentId:null},{deliveryId:delivery.id},{result:"accepted",acceptedValue:900},{permissions:new Set(["delivery.report"])}),{status:403});
+    const receivedItems=await handoverCase({call,assert,contracts,contractId:draft.id,delivery,head,secretariat});
+    await call(contracts.inspectDelivery, head, { deliveryId: delivery.id }, { result: "accepted",receivedItems, acceptedValue: "Not Available" }, inspection);
     const invoice = await call(payments.submitInvoice, supplier, {}, claim, supplierScope);
     await call(payments.certifyInvoice, accountant, { id: invoice.id }, { decision: "certify" });
     const voucher = await m.Payment.findOne({ where: { invoiceId: invoice.id } });
     await assert.rejects(call(payments.releasePayment, accountant, { paymentId: voucher.id }, { method: "bankTransfer" }), { status: 403 });
+    await assert.rejects(call(payments.releasePayment, treasurer, { paymentId:voucher.id }, {method:"bankTransfer"}), /voucher approval/);
+    await call(payments.approveVoucher,hope,{paymentId:voucher.id},documentedVoucher);
     await call(payments.releasePayment, treasurer, { paymentId: voucher.id }, { method: "bankTransfer", reference: "N/A" });
     assert.equal((await m.Payment.findByPk(voucher.id)).reference, null);
     assert.equal((await m.Contract.findByPk(draft.id)).status, "completed");
     assert.equal((await m.Invoice.findByPk(invoice.id)).status, "paid");
+    const { readBudgetYearEnd } = await import("../services/budgetYearEndBalances.js");
+    const [report] = await readBudgetYearEnd([funding]);
+    const project = report.projects.find(r=>r.id===app.id);
+    assert.equal(project.packages[0].biddingDifference,100);
+    assert.equal(project.recordedPayments,900);
+    assert.equal(project.validatedSavings,0);
     assert.equal((await verifyChain()).intact, true);
+  });
+
+  await t.test("Direct Acquisition uses a receipt, one reviewed voucher and the originating ORS without a PO", async()=>{
+    const {directPurchase}=await import("../controllers/directPurchaseController.js");
+    const {readBudgetYearEnd}=await import("../services/budgetYearEndBalances.js");
+    const [da]=await m.ProcurementMode.findOrCreate({where:{key:"directAcquisition"},defaults:{name:"Direct Acquisition"}});
+    const plan=await m.AppEntry.create({projectTitle:"QA ICT servicing",implementingUnitId:office.id,category:"goods",abc:500,
+      fiscalYear:year,appropriationId:funding.id,sourcingProfile:"nonCse",status:"locked",procurementMode:da.key});
+    const direct=await m.PrHeader.create({prNumber:"QA-DA-1",appEntryId:plan.id,departmentId:office.id,requesterId:requester.id,
+      totalAmount:500,procurementModeId:da.id,status:"approved",reviewPacket:{checked:{reference:"test"}}});
+    await m.Obligation.create({prHeaderId:direct.id,amount:500,appropriationId:funding.id,obligationNo:"QA-DA-ORS",status:"obligated",certifiedAt:new Date()});
+    const id={id:direct.id};
+    const auth={action:"authorize",method:"reimbursement",channel:"offShelf",supplier:"QA shop",verification:"Item in stock, known capable supplier",reference:"QA-authority"};
+    const expense={action:"claim",amount:450,receiptNo:"QA-receipt",payee:head.name,acceptance:"QA acceptance",purchasedOn:new Date(Date.now()+28800000).toISOString().slice(0,10)};
+    await assert.rejects(call(directPurchase,requester,id,auth,{permissions:new Set(["pr.create"])}),{status:403});
+    await call(directPurchase,hope,id,auth);
+    await assert.rejects(call(directPurchase,head,id,expense),/proof of purchase/);
+    await proof(call,head,"pr.endorse","prPacket",direct.id,"directReceipt");
+    await assert.rejects(call(directPurchase,head,id,{...expense,amount:501}),/within the PR/);
+    const record=await call(directPurchase,head,id,expense);
+    await assert.rejects(call(directPurchase,head,id,expense),{status:409});
+    const invoice={id:record.invoiceId};
+    const list=await call(payments.listInvoices,accountant,{}, {},{permissions:new Set(["payment.view"]),query:{fiscalYear:year}});
+    assert.ok(list.some(r=>r.directPrId===direct.id));
+    await call(payments.certifyInvoice,accountant,invoice,{decision:"return",remarks:"Verify reference"});
+    const corrected=await call(directPurchase,head,id,{...expense,receiptNo:"corrected"});
+    assert.equal(record.invoiceId,corrected.invoiceId);
+    await call(payments.certifyInvoice,accountant,invoice,{decision:"certify",basis:"QA tax review",ewtAmount:0,vatWithheldAmount:0,otherDeductions:0});
+    const voucher=await m.Payment.findOne({where:{invoiceId:invoice.id}});
+    await call(payments.approveVoucher,hope,{paymentId:voucher.id},documentedVoucher);
+    await call(payments.releasePayment,treasurer,{paymentId:voucher.id},{method:"bankTransfer",reference:"TEST-DA"});
+    const [report]=await readBudgetYearEnd([funding]);
+    assert.equal(report.projects.find(r=>r.id===plan.id).recordedPayments,450);
+    assert.equal((await m.PrHeader.findByPk(direct.id)).directPurchase.stage,"paid");
+  });
+  await t.test("Municipal Engineering SVP from checklist to two settled deliveries and public reporting", async () => {
+    const {runEngineeringCase}=await import("./engineeringDefense.mjs");
+    await runEngineeringCase({m,call,office,requester,secretariat,chair,head,year,program,hope,budget,treasurer,accountant,
+      member,twg,supplier,attendance,requiredDate,appApi,prApi,bidding,schedules,twgApi,evaluation,contracts,payments,
+      COMPLIANCE_REQUIREMENTS,OtpChallenge,verifyChain});
+  });
+
+  await t.test("APP reservations exclude returned and draft PRs and serialize competing submissions", async () => {
+    const plan = await m.AppEntry.create({ projectTitle:"Engineering reservation check", fiscalYear:year,abc:200000,
+      implementingUnitId:office.id,category:"goods",status:"locked",planStage:app.planStage,appropriationId:funding.id });
+    for(const [status,totalAmount] of [["approved",100000],["pendingDepartmentHeadEndorsement",50000],["returned",20000],["draft",30000]])
+      await m.PrHeader.create({prNumber:"SIM-"+status,status,totalAmount,appEntryId:plan.id,departmentId:office.id,
+        requesterId:requester.id,dateRequired:requiredDate,purpose:"Reservation test"});
+    const balance=await prApi.remainingBalanceFor(plan.id);
+    assert.deepEqual([balance.remaining,balance.pending,balance.approved],[50000,50000,100000]);
+    const create=unitCost=>call(prApi.createPr,requester,{}, {appEntryId:plan.id,purpose:"Engineering survey equipment",dateRequired:requiredDate,
+      isEmergency:false,justificationStatus:"notApplicable",lineItems:[{description:"Survey equipment",unit:"kit",quantity:1,
+        technicalSpecifications:"Weather resistant kit",hasUsefulLifeOverOneYear:false,unitCost}]});
+    await assert.rejects(create(50001),/remaining balance/);
+    const drafts=[await create(30000),await create(30000)];
+    const results=await Promise.allSettled(drafts.map(row=>call(prApi.transitionPr,requester,{id:row.id},{action:"submit"})));
+    assert.equal(results.filter(r=>r.status==="fulfilled").length,1,JSON.stringify(results));
+    assert.match(results.find(r=>r.status==="rejected").reason.message,/remaining balance/);
+    assert.equal((await prApi.remainingBalanceFor(plan.id)).remaining,20000);
   });
 
   await t.test("demo bid envelopes submit together, remain confidential by stage, and require financial verification", async () => {
@@ -365,6 +507,7 @@ test("procurement information persists through planning, requisition, bidding an
     await opportunity.update({ closingDate: elapsed, openingDate: elapsed });
     await assert.rejects(submission(supplier, {}, files), /deadline/);
     await call(bidding.closeRfq, secretariat, params);
+    await pastNotices(m,opportunity);
     await call(bidding.openBids, secretariat, params);
     const opened = (await call(bidding.listBidsForRfq, member, params)).bids.find((entry) => entry.id === accepted.id);
     assert.deepEqual(opened.envelopes.map((file) => file.docType), [TECHNICAL_ENVELOPE]);

@@ -149,7 +149,14 @@ export const permissionForTransition = (action, currentStatus) => {
   return PR_TRANSITIONS[action]?.permission ?? null;
 };
 
-export const evaluateTransition = ({ action, currentStatus, remarks }) => {
+// Optional municipal sequencing, fixed when a request is submitted. All
+// statutory checks, role checks and the final obligation remain mandatory.
+const budgetFirst = {
+  endorse:"pendingBudgetCertification",
+  certify:"pendingCashCertification",
+  approve:"pendingAccountantObligation",
+};
+export const evaluateTransition = ({ action, currentStatus, remarks, routing }) => {
   const transition = PR_TRANSITIONS[action];
   if (!transition) return { ok: false, message: `Unknown action: ${action}` };
 
@@ -168,7 +175,7 @@ export const evaluateTransition = ({ action, currentStatus, remarks }) => {
     return { ok: false, message: "Remarks are required when returning a requisition." };
   }
 
-  return { ok: true, to: transition.to };
+  return { ok: true, to: routing === "budgetFirst" ? budgetFirst[action] ?? transition.to : transition.to };
 };
 
 export const isEditable = (status) => status === "draft" || status === "returned";

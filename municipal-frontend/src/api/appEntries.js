@@ -30,8 +30,8 @@ export const updateAppEvidence = (id, stage, payload) =>
 export const transitionAppEntry = (id, action, remarks, attendance = {}) =>
   apiClient.post(`/app-entries/${id}/transition`, { action, remarks, ...attendance }).then((res) => res.data)
 
-export const fetchModeSuggestion = (abc, category) =>
-  apiClient.get('/app-entries/mode-suggestion', { params: { abc, category } }).then((res) => res.data)
+export const fetchModeSuggestion = (abc, category, sourcingProfile) =>
+  apiClient.get('/app-entries/mode-suggestion', { params: { abc, category, sourcingProfile } }).then((res) => res.data)
 
 // Labels for the states in design doc Section 4.1.
 export const APP_STATUS_LABELS = {
